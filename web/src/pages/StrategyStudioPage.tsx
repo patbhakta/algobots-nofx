@@ -36,6 +36,7 @@ import type {
 } from '../lib/api/data'
 // ALG-3472: buildDashboardPath, ROUTES unused after removing Autopilot redirect
 import { CoinflipStrategyCard } from '../components/strategy/CoinflipStrategyCard'
+import { ArmGrid } from '../components/strategy/ArmGrid'
 
 const API_BASE = import.meta.env.VITE_API_BASE || ''
 
@@ -1303,6 +1304,7 @@ export function StrategyStudioPage() {
 
         <main className="overflow-y-auto p-5">
           <div className="mx-auto max-w-7xl space-y-6">
+            <ArmGrid token={token} />
             <CoinflipStrategyCard
               token={token}
               onError={(msg) => notify.error(msg)}
