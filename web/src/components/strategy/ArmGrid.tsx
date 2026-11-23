@@ -3,7 +3,7 @@ import { Activity, Loader2, RefreshCw, ShieldAlert, Wallet } from 'lucide-react'
 
 const API_BASE = import.meta.env.VITE_API_BASE || ''
 
-export type ArmId = 'coin' | 'laya' | 'jev'
+export type ArmId = 'coin' | 'patb'
 
 export interface ArmMeta {
   id: ArmId
@@ -12,21 +12,8 @@ export interface ArmMeta {
 }
 
 export const ARMS: ArmMeta[] = [
-  {
-    id: 'coin',
-    name: 'Coin-flip Control',
-    blurb: 'Random YES/NO per window — the control group.',
-  },
-  {
-    id: 'laya',
-    name: 'Laya System One',
-    blurb: 'Probability model: P(up) vs strike mid, edge-gated.',
-  },
-  {
-    id: 'jev',
-    name: 'Jev Zero-shot',
-    blurb: 'Non-LLM classifier (benched — abstains, spends nothing).',
-  },
+  { id: 'coin', name: 'Coinflip — 5m Kalshi BTC', blurb: 'Random YES/NO each 5-min offering — the control group.' },
+  { id: 'patb', name: 'PatB Probability V3', blurb: 'Your probability strategy (Pine source preserved) — conversion in progress.' },
 ]
 
 export interface StudioLive {
@@ -34,10 +21,7 @@ export interface StudioLive {
   feed: { state: string; age_s: number; event: string }
   workers: Array<{ account: string; state: string; heartbeat_age_s: number }>
   decisions: Array<Record<string, any>>
-  counts: {
-    logged: Record<string, number>
-    settled?: number | Record<string, any>
-  }
+  counts: { logged: Record<string, number>; settled?: number | Record<string, any> }
 }
 
 export interface BreakerState {
@@ -62,30 +46,19 @@ function ArmCard({
 }: {
   arm: ArmMeta
   decisions: Array<Record<string, any>>
-  worker:
-    | { account: string; state: string; heartbeat_age_s: number }
-    | undefined
+  worker: { account: string; state: string; heartbeat_age_s: number } | undefined
   logged: number
 }) {
-  const mine = useMemo(
-    () => decisions.filter((d) => d.strategy === arm.id),
-    [decisions, arm.id]
-  )
+  const mine = useMemo(() => decisions.filter((d) => d.strategy === arm.id), [decisions, arm.id])
   const recent = mine.slice(0, 12)
   const fills = mine.filter((d) => d.execution === 'FILLED')
-  const settled = mine.filter(
-    (d) => d.outcome === 'HIT' || d.outcome === 'MISS'
-  )
+  const settled = mine.filter((d) => d.outcome === 'HIT' || d.outcome === 'MISS')
   const hits = settled.filter((d) => d.outcome === 'HIT').length
   const hitRate = settled.length ? hits / settled.length : null
   const blocked = mine.filter((d) => d.risk_blocked).slice(0, 3)
   const lastP = recent[0]?.p_up != null ? Number(recent[0].p_up) : null
-  const abstaining =
-    recent.length > 0 &&
-    recent.every((d) => d.execution !== 'FILLED' && d.side == null)
-  const live =
-    (worker?.state === 'ready' && (worker?.heartbeat_age_s ?? 999) < 90) ||
-    recent.length > 0
+  const abstaining = recent.length > 0 && recent.every((d) => d.execution !== 'FILLED' && d.side == null)
+  const live = (worker?.state === 'ready' && (worker?.heartbeat_age_s ?? 999) < 90) || recent.length > 0
 
   return (
     <div className="rounded-xl border border-[#1A1813] bg-[#F8F5EC] p-5 shadow-sm">
@@ -96,9 +69,7 @@ function ArmCard({
               className={`inline-block h-2.5 w-2.5 rounded-full ${live ? 'bg-emerald-500' : 'bg-zinc-300'}`}
               aria-label={live ? 'live' : 'idle'}
             />
-            <h3 className="text-base font-semibold text-[#1A1813]">
-              {arm.name}
-            </h3>
+            <h3 className="text-base font-semibold text-[#1A1813]">{arm.name}</h3>
           </div>
           <p className="mt-1 text-xs text-[#1A1813]/60">{arm.blurb}</p>
         </div>
@@ -119,8 +90,7 @@ function ArmCard({
 
       {abstaining && (
         <p className="mt-3 flex items-center gap-1.5 text-xs text-amber-700">
-          <ShieldAlert size={14} /> Abstaining — no edge this window (by
-          design).
+          <ShieldAlert size={14} /> Abstaining — no edge this window (by design).
         </p>
       )}
 
@@ -141,10 +111,7 @@ function ArmCard({
 
       <div className="mt-3 space-y-1 border-t border-[#1A1813]/10 pt-3">
         {recent.slice(0, 4).map((d, i) => (
-          <div
-            key={i}
-            className="flex items-center justify-between text-xs text-[#1A1813]/75"
-          >
+          <div key={i} className="flex items-center justify-between text-xs text-[#1A1813]/75">
             <span className="font-mono">{String(d.event ?? '')}</span>
             <span className="flex items-center gap-2">
               <span>{d.execution ?? '—'}</span>
@@ -162,9 +129,7 @@ function ArmCard({
             </span>
           </div>
         ))}
-        {recent.length === 0 && (
-          <p className="text-xs text-[#1A1813]/50">No decisions yet.</p>
-        )}
+        {recent.length === 0 && <p className="text-xs text-[#1A1813]/50">No decisions yet.</p>}
       </div>
     </div>
   )
@@ -174,8 +139,28 @@ function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg bg-white/70 px-2 py-2">
       <div className="text-sm font-semibold text-[#1A1813]">{value}</div>
-      <div className="text-[10px] uppercase tracking-wide text-[#1A1813]/50">
-        {label}
+      <div className="text-[10px] uppercase tracking-wide text-[#1A1813]/50">{label}</div>
+    </div>
+  )
+}
+
+function StagedCard({ arm }: { arm: ArmMeta }) {
+  return (
+    <div className="rounded-xl border border-dashed border-[#1A1813]/30 bg-[#F8F5EC] p-5">
+      <div className="flex items-center justify-between">
+        <h3 className="text-base font-semibold text-[#1A1813]">{arm.name}</h3>
+        <span className="rounded-full border border-[#1A1813]/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-[#1A1813]/50">
+          staged
+        </span>
+      </div>
+      <p className="mt-1 text-xs text-[#1A1813]/60">{arm.blurb}</p>
+      <div className="mt-4 rounded-lg bg-white/70 px-3 py-3 text-xs text-[#1A1813]/70">
+        <div className="font-medium text-[#1A1813]">Coming online</div>
+        <div className="mt-1">
+          Pine → Nautilus conversion queued behind the coinflip plumbing proof. Card goes live
+          with real decisions, fills and hit rate the moment the strategy compiles down to the
+          engine — no placeholder numbers.
+        </div>
       </div>
     </div>
   )
@@ -258,8 +243,7 @@ export function ArmGrid({ token, onRefreshToken }: Props) {
           <span>
             Feed {live?.feed?.event ?? '—'} ·{' '}
             <span className={feedLive ? 'text-emerald-700' : 'text-amber-700'}>
-              {live?.feed?.state ?? 'unknown'} (
-              {Math.round(live?.feed?.age_s ?? -1)}s old)
+              {live?.feed?.state ?? 'unknown'} ({Math.round(live?.feed?.age_s ?? -1)}s old)
             </span>
           </span>
         </div>
@@ -267,9 +251,7 @@ export function ArmGrid({ token, onRefreshToken }: Props) {
           {breaker && (
             <span
               className={`flex items-center gap-1.5 rounded-full px-3 py-1 ${
-                breakerOpen
-                  ? 'bg-amber-100 text-amber-800'
-                  : 'bg-emerald-100 text-emerald-800'
+                breakerOpen ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'
               }`}
             >
               <ShieldAlert size={13} /> breaker: {breaker.state}
@@ -287,16 +269,20 @@ export function ArmGrid({ token, onRefreshToken }: Props) {
         </div>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
-        {ARMS.map((arm) => (
-          <ArmCard
-            key={arm.id}
-            arm={arm}
-            decisions={decisions}
-            worker={workers.find((w) => w.account === arm.id)}
-            logged={live?.counts?.logged?.[arm.id] ?? 0}
-          />
-        ))}
+      <div className="grid gap-4 md:grid-cols-2">
+        {ARMS.map((arm) =>
+          arm.id === 'coin' ? (
+            <ArmCard
+              key={arm.id}
+              arm={arm}
+              decisions={decisions}
+              worker={workers.find((w) => w.account === arm.id)}
+              logged={live?.counts?.logged?.[arm.id] ?? 0}
+            />
+          ) : (
+            <StagedCard key={arm.id} arm={arm} />
+          )
+        )}
       </div>
     </section>
   )
