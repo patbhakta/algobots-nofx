@@ -186,12 +186,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               const d = await apiLogin.json()
               const jwt = d?.token || d?.access_token
               if (jwt) localStorage.setItem('api_token', jwt)
-              else localStorage.removeItem('api_token')
-            } else {
-              localStorage.removeItem('api_token')
             }
+            // Demo mode: the stub login already carries the minted real JWT (demo-session-mint.sh).
+            // The nofx bridge failing must NOT wipe it — that 401 wipe broke Strategy/Leaderboard
+            // data for every session (found Dec 2).
           } catch {
-            localStorage.removeItem('api_token')
+            // keep the minted token from the stub login
           }
 
           return { success: true, message: data.message }
