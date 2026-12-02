@@ -62,6 +62,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setUser(JSON.parse(savedUser))
         }
 
+        // INVESTOR DEMO (Dec 2, Pat): a cold visitor should land IN the
+        // product, not on a login wall. The login is a demo stub (any
+        // password passes) on a tailnet-only surface — the wall is friction
+        // theater. Auto-login the demo account; on failure fall back to the
+        // normal login form.
+        if (!savedToken) {
+          login("pat@bhakta.us", "demo")
+            .catch(() => null)
+            .finally(() => setIsLoading(false))
+          return
+        }
+
         // ALG-3481: self-heal sessions logged in before the api_token bridge —
         // silently re-run the (demo) login so control-plane calls carry a JWT.
         if (savedToken && !localStorage.getItem('api_token')) {
