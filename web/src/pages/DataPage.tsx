@@ -166,6 +166,7 @@ export function DataPage() {
   useEffect(() => {
     const series = candleRef.current
     if (!series || bars.length === 0) return
+    try {
     series.setData(candles)
     const chart = chartRef.current!
 
@@ -182,8 +183,14 @@ export function DataPage() {
     const times = candles.map((c) => c.time)
     const line = (vals: (number | null)[], color: string, width: 1 | 2 = 1, key: string) => {
       const data: LineData<Time>[] = []
+      let lastT = 0
       for (let i = 0; i < vals.length; i++) {
-        if (vals[i] !== null) data.push({ time: times[i], value: vals[i] as number })
+        const t = times[i] as number
+        const v = vals[i]
+        if (v === null || v === undefined || !Number.isFinite(v)) continue
+        if (t <= lastT) continue // lightweight-charts needs strictly ascending unique times
+        lastT = t
+        data.push({ time: times[i], value: v })
       }
       if (!data.length) return
       const ls = chart.addSeries(LineSeries, { color, lineWidth: width, priceLineVisible: false, lastValueVisible: false })
@@ -199,6 +206,7 @@ export function DataPage() {
       line(lower, '#7E57C2', 1, 'boll-lo')
     }
     chart.timeScale().fitContent()
+    } catch { /* bad payload — keep the chart alive */ }
   }, [candles, bars, active, periods])
 
   const last = bars[bars.length - 1]
