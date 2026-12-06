@@ -20,95 +20,207 @@ interface Kline {
   closeTime: number
 }
 
+// ==== Probability — Prediction Markets (Pine v6 port) =====================
+// P(Up) for binary contracts that settle on one price at a fixed time
+// (Kalshi 15m up/down, Polymarket 5m up/down, hourly, daily).
+//   * Volatility: EWMA of 1-bar log returns, scaled to per-minute sigma.
+//   * Base: z = ln(price/ref) / (sigma*sqrt(minutes left)), P = Phi(z).
+//   * Calibration: per z-bucket outcome minus model, fed back shrunk.
+//   * Scoring: Brier for model and calibrated output.
+
+const NB = 25 // z-buckets of 0.25 from -3 to +3
+
+function normCdf(x: number): number {
+  const t = 1.0 / (1.0 + 0.2316419 * Math.abs(x))
+  const d = 0.3989422804 * Math.exp((-x * x) / 2)
+  const p =
+    d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))))
+  return x >= 0 ? 1 - p : p
+}
+
+const bucketOf = (z: number) => Math.max(0, Math.min(NB - 1, Math.floor((z + 3.0) / 0.25)))
+
+interface WinCfg {
+  name: string
+  on: boolean
+  lenMin: number
+}
+
+interface WinResult {
+  name: string
+  on: boolean
+  lenMin: number
+  active: boolean
+  wOpen: number | null
+  start: number | null
+  end: number | null
+  tau: number | null
+  pUp: number | null
+  pModel: number | null
+  pNext: number | null
+  bsModel: number
+  bsCal: number
+  bsN: number
+  nWin: number
+  nUp: number
+  series: { t: number; p: number; open: number; start: number; end: number }[]
+}
+
+function runModel(bars: Kline[], chartSec: number, volHL: number, kPrior: number, cfgs: WinCfg[]): WinResult[] {
+  const barMin = chartSec / 60.0
+  const lam = Math.pow(0.5, 1.0 / volHL)
+  const results: WinResult[] = cfgs.map((c) => ({
+    name: c.name,
+    on: c.on,
+    lenMin: c.lenMin,
+    active: c.on && c.lenMin * 60 >= chartSec,
+    wOpen: null,
+    start: null,
+    end: null,
+    tau: null,
+    pUp: null,
+    pModel: null,
+    pNext: null,
+    bsModel: 0,
+    bsCal: 0,
+    bsN: 0,
+    nWin: 0,
+    nUp: 0,
+    series: [],
+  }))
+  if (bars.length < 2) return results
+
+  const st = cfgs.map(() => ({
+    start: null as number | null,
+    wOpen: null as number | null,
+    full: false,
+    zN: new Array<number>(NB).fill(0),
+    zRes: new Array<number>(NB).fill(0),
+    pendB: [] as number[],
+    pendM: [] as number[],
+    pendP: [] as number[],
+    lastCol: 0,
+    uuN: 0,
+    uuUp: 0,
+    duN: 0,
+    duUp: 0,
+  }))
+
+  let ev: number | null = null
+  const winStart = (lenMin: number, tms: number) => Math.floor(tms / (lenMin * 60000)) * lenMin * 60000
+  const endTime = (lenMin: number, start: number) => start + lenMin * 60000
+
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i]
+    const prevClose = i > 0 ? bars[i - 1].close : null
+    const r = prevClose ? Math.log(b.close / prevClose) : null
+    if (r !== null) ev = ev === null ? r * r : lam * ev + (1 - lam) * r * r
+    const sigMin = ev === null ? null : Math.sqrt(ev / barMin)
+
+    cfgs.forEach((cfg, wi) => {
+      const s = st[wi]
+      const res = results[wi]
+      if (!res.active) return
+      const ws = winStart(cfg.lenMin, b.openTime)
+      if (s.start === null || ws !== s.start) {
+        if (s.full && s.wOpen !== null && prevClose !== null) {
+          const up = prevClose >= s.wOpen
+          const o = up ? 1.0 : 0.0
+          for (let j = 0; j < s.pendB.length; j++) {
+            const bb = s.pendB[j]
+            const pm = s.pendM[j]
+            const pc = s.pendP[j]
+            s.zN[bb] += 1
+            s.zRes[bb] += o - pm
+            res.bsModel += (pm - o) * (pm - o)
+            res.bsCal += (pc - o) * (pc - o)
+            res.bsN += 1
+          }
+          if (s.lastCol === 1) {
+            s.uuN++
+            if (up) s.uuUp++
+          } else if (s.lastCol === -1) {
+            s.duN++
+            if (up) s.duUp++
+          }
+          s.lastCol = up ? 1 : -1
+          res.nWin++
+          if (up) res.nUp++
+        }
+        s.full = s.start !== null // first partial window never scored
+        s.start = ws
+        s.wOpen = b.open
+        s.pendB = []
+        s.pendM = []
+        s.pendP = []
+      }
+      const end = endTime(cfg.lenMin, ws)
+      const tau = (end - b.closeTime) / 60000.0
+      const d = s.wOpen ? Math.log(b.close / s.wOpen) : 0
+      const live = tau > 0 && sigMin !== null && sigMin > 0
+      const z = live && sigMin ? d / (sigMin * Math.sqrt(tau)) : 0.0
+      const pm = live ? normCdf(z) : d >= 0 ? 1.0 : 0.0
+      const bk = bucketOf(z)
+      const corr = live ? s.zRes[bk] / (s.zN[bk] + kPrior) : 0.0
+      const pc = live ? Math.max(0.001, Math.min(0.999, pm + corr)) : pm
+      if (s.full && tau > 0 && sigMin && sigMin > 0) {
+        s.pendB.push(bk)
+        s.pendM.push(pm)
+        s.pendP.push(pc)
+      }
+      const pUU = (s.uuUp + 1.0) / (s.uuN + 2.0)
+      const pDU = (s.duUp + 1.0) / (s.duN + 2.0)
+      res.pNext = pc * pUU + (1 - pc) * pDU
+      res.wOpen = s.wOpen
+      res.start = ws
+      res.end = end
+      res.tau = tau
+      res.pModel = pm
+      res.pUp = pc
+      res.series.push({ t: b.openTime, p: pc, open: b.open, start: ws, end })
+    })
+  }
+  return results
+}
+
+const fmtLeft = (m: number | null) =>
+  m === null || !Number.isFinite(m)
+    ? '—'
+    : m >= 60
+      ? `${Math.floor(m / 60)}h ${Math.round(m - 60 * Math.floor(m / 60))}m`
+      : `${m.toFixed(1)}m`
+const pct = (p: number | null) => (p === null || !Number.isFinite(p) ? '—' : (p * 100).toFixed(1) + '%')
+
 const PRESETS = ['BTC', 'KXBTC15M', 'VOO', 'QQQ', 'ETH', 'SOL']
 const INTERVALS = ['1m', '5m', '15m', '1h', '1d']
-
-type IndicatorKey = 'sma' | 'ema' | 'boll'
-const INDICATORS: { key: IndicatorKey; label: string; defPeriod: number }[] = [
-  { key: 'sma', label: 'SMA', defPeriod: 20 },
-  { key: 'ema', label: 'EMA', defPeriod: 50 },
-  { key: 'boll', label: 'BOLL', defPeriod: 20 },
+const CHART_SEC: Record<string, number> = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '1d': 86400 }
+const DEFAULT_WINDOWS: WinCfg[] = [
+  { name: 'Poly 5m', on: true, lenMin: 5 },
+  { name: 'Kalshi 15m', on: true, lenMin: 15 },
+  { name: 'Hourly', on: true, lenMin: 60 },
 ]
 
-function sma(vals: number[], p: number): (number | null)[] {
-  const out: (number | null)[] = []
-  let sum = 0
-  for (let i = 0; i < vals.length; i++) {
-    sum += vals[i]
-    if (i >= p) sum -= vals[i - p]
-    out.push(i >= p - 1 ? sum / p : null)
-  }
-  return out
-}
-
-function ema(vals: number[], p: number): (number | null)[] {
-  const out: (number | null)[] = []
-  const k = 2 / (p + 1)
-  let prev: number | null = null
-  for (let i = 0; i < vals.length; i++) {
-    if (i < p - 1) {
-      out.push(null)
-      continue
-    }
-    if (prev === null) {
-      let s = 0
-      for (let j = i - p + 1; j <= i; j++) s += vals[j]
-      prev = s / p
-    } else {
-      prev = vals[i] * k + prev * (1 - k)
-    }
-    out.push(prev)
-  }
-  return out
-}
-
-function boll(vals: number[], p: number, mult = 2) {
-  const mid = sma(vals, p)
-  const upper: (number | null)[] = []
-  const lower: (number | null)[] = []
-  for (let i = 0; i < vals.length; i++) {
-    const m = mid[i]
-    if (m === null) {
-      upper.push(null)
-      lower.push(null)
-      continue
-    }
-    let s = 0
-    for (let j = i - p + 1; j <= i; j++) s += (vals[j] - m) ** 2
-    const sd = Math.sqrt(s / p)
-    upper.push(m + mult * sd)
-    lower.push(m - mult * sd)
-  }
-  return { mid, upper, lower }
-}
-
-// AlgoBots: Charts tab — TradingView lightweight-charts over Nautilus data.
-// Engine/warehouse symbols (KXBTC15M, VOO, QQQ) + live Binance public data
-// for any crypto ticker; SMA/EMA/Bollinger overlays computed client-side.
+// AlgoBots: Charts tab — TradingView lightweight-charts over Nautilus data,
+// with the Prediction Markets P(Up) model (Pine "Prob PM" port) on BTC/Kalshi.
 export function DataPage() {
   const [ticker, setTicker] = useState('BTC')
   const [input, setInput] = useState('BTC')
   const [interval, setIntervalKey] = useState('1m')
   const [status, setStatus] = useState<'loading' | 'live' | 'error'>('loading')
   const [bars, setBars] = useState<Kline[]>([])
-  const [active, setActive] = useState<Record<IndicatorKey, boolean>>({ sma: false, ema: false, boll: false })
-  const [periods, setPeriods] = useState<Record<IndicatorKey, number>>({ sma: 20, ema: 50, boll: 20 })
+  const [probOn, setProbOn] = useState(true)
 
   const containerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const candleRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
   const overlayRefs = useRef<Record<string, ISeriesApi<'Line'>>>({})
 
-  // chart lifecycle (created once)
   useEffect(() => {
     if (!containerRef.current) return
     const chart = createChart(containerRef.current, {
       autoSize: true,
       layout: { background: { color: '#F1ECE2' }, textColor: '#1A1813' },
-      grid: {
-        vertLines: { color: '#E7E0D2' },
-        horzLines: { color: '#E7E0D2' },
-      },
+      grid: { vertLines: { color: '#E7E0D2' }, horzLines: { color: '#E7E0D2' } },
       timeScale: { timeVisible: true, secondsVisible: false },
       crosshair: { mode: 0 },
     })
@@ -129,7 +241,6 @@ export function DataPage() {
     }
   }, [])
 
-  // data loading (ticker/interval changes + 30s poll)
   useEffect(() => {
     let alive = true
     const load = async () => {
@@ -162,52 +273,68 @@ export function DataPage() {
     [bars],
   )
 
-  // candles + indicator overlays onto the chart
+  const windows = useMemo(
+    () => (probOn && bars.length > 2 ? runModel(bars, CHART_SEC[interval] ?? 60, 60, 30, DEFAULT_WINDOWS) : []),
+    [bars, interval, probOn],
+  )
+
+  // candles + window-open lines (Pine drawOpen: dashed open line per window)
   useEffect(() => {
     const series = candleRef.current
-    if (!series || bars.length === 0) return
+    const chart = chartRef.current
+    if (!series || !chart || bars.length === 0) return
     try {
-    series.setData(candles)
-    const chart = chartRef.current!
-
-    // wipe old overlays
-    for (const [key, s] of Object.entries(overlayRefs.current)) {
-      try {
-        chart.removeSeries(s)
-      } catch {
-        /* already gone */
+      series.setData(candles)
+      for (const [, s] of Object.entries(overlayRefs.current)) {
+        try {
+          chart.removeSeries(s)
+        } catch {
+          /* gone */
+        }
       }
-      delete overlayRefs.current[key]
-    }
-    const closes = bars.map((k) => k.close)
-    const times = candles.map((c) => c.time)
-    const line = (vals: (number | null)[], color: string, width: 1 | 2 = 1, key: string) => {
-      const data: LineData<Time>[] = []
-      let lastT = 0
-      for (let i = 0; i < vals.length; i++) {
-        const t = times[i] as number
-        const v = vals[i]
-        if (v === null || v === undefined || !Number.isFinite(v)) continue
-        if (t <= lastT) continue // lightweight-charts needs strictly ascending unique times
-        lastT = t
-        data.push({ time: times[i], value: v })
+      overlayRefs.current = {}
+      if (probOn) {
+        for (const w of windows) {
+          if (!w.active || w.start === null || w.wOpen === null || w.end === null) continue
+          // one segment per window, last ~40 windows per lane
+          const keepBars = 40 * Math.max(1, w.lenMin / (CHART_SEC[interval] / 60))
+          const segs = new Map<number, { start: number; end: number; open: number; p: number }>()
+          for (const pt of w.series.slice(-keepBars)) {
+            const e = segs.get(pt.start)
+            if (e) e.p = pt.p
+            else segs.set(pt.start, { start: pt.start, end: pt.end, open: pt.open, p: pt.p })
+          }
+          for (const [, seg] of segs) {
+            const t0 = (seg.start / 1000) as Time
+            const t1 = (Math.min(seg.end, bars[bars.length - 1].closeTime) / 1000) as Time
+            if (Number(t1) <= Number(t0)) continue
+            const up = seg.p >= 0.5
+            const ls = chart.addSeries(LineSeries, {
+              color: up ? '#26a69a' : '#ef5350',
+              lineWidth: 1,
+              lineStyle: 2, // dashed
+              priceLineVisible: false,
+              lastValueVisible: false,
+              crosshairMarkerVisible: false,
+            })
+            const data: LineData<Time>[] = [
+              { time: t0, value: seg.open },
+              { time: t1, value: seg.open },
+            ]
+            try {
+              ls.setData(data)
+              overlayRefs.current[`${w.name}-${seg.start}`] = ls
+            } catch {
+              chart.removeSeries(ls)
+            }
+          }
+        }
       }
-      if (!data.length) return
-      const ls = chart.addSeries(LineSeries, { color, lineWidth: width, priceLineVisible: false, lastValueVisible: false })
-      ls.setData(data)
-      overlayRefs.current[key] = ls
+      chart.timeScale().fitContent()
+    } catch {
+      /* keep the chart alive */
     }
-    if (active.sma) line(sma(closes, periods.sma), '#2962FF', 2, 'sma')
-    if (active.ema) line(ema(closes, periods.ema), '#FF9800', 2, 'ema')
-    if (active.boll) {
-      const { mid, upper, lower } = boll(closes, periods.boll)
-      line(mid, '#7E57C2', 1, 'boll-mid')
-      line(upper, '#7E57C2', 1, 'boll-up')
-      line(lower, '#7E57C2', 1, 'boll-lo')
-    }
-    chart.timeScale().fitContent()
-    } catch { /* bad payload — keep the chart alive */ }
-  }, [candles, bars, active, periods])
+  }, [candles, bars, windows, probOn, interval])
 
   const last = bars[bars.length - 1]
   const prev = bars[bars.length - 2]
@@ -220,7 +347,6 @@ export function DataPage() {
 
   return (
     <div className="h-[calc(100vh-64px)] w-full flex flex-col">
-      {/* toolbar */}
       <div className="flex items-center flex-wrap gap-2 px-4 py-2 border-b border-[#E7E0D2] text-sm text-[#1A1813]">
         <input
           value={input}
@@ -228,7 +354,7 @@ export function DataPage() {
           onKeyDown={(e) => e.key === 'Enter' && submit()}
           onBlur={submit}
           spellCheck={false}
-          placeholder="Ticker (BTC, ETH, SOL, VOO, QQQ, KXBTC15M…)"
+          placeholder="Ticker (BTC, ETH, VOO, QQQ, KXBTC15M…)"
           className="w-56 px-2 py-1 border border-[#D5CCBA] rounded font-semibold bg-white outline-none focus:border-[#2962FF]"
         />
         <div className="flex gap-1">
@@ -256,30 +382,13 @@ export function DataPage() {
             </button>
           ))}
         </div>
-        <div className="flex gap-1 ml-2 items-center">
-          {INDICATORS.map((ind) => (
-            <div key={ind.key} className={`flex items-center gap-1 px-2 py-1 rounded ${active[ind.key] ? 'bg-[#E7E0D2]' : ''}`}>
-              <button
-                onClick={() => setActive((a) => ({ ...a, [ind.key]: !a[ind.key] }))}
-                className="font-semibold"
-                style={{ color: active[ind.key] ? (ind.key === 'sma' ? '#2962FF' : ind.key === 'ema' ? '#FF9800' : '#7E57C2') : '#6B655A' }}
-              >
-                {ind.label}
-              </button>
-              <input
-                type="number"
-                min={2}
-                max={200}
-                value={periods[ind.key]}
-                onChange={(e) => {
-                  const v = Math.max(2, Math.min(200, Number(e.target.value) || ind.defPeriod))
-                  setPeriods((p) => ({ ...p, [ind.key]: v }))
-                }}
-                className="w-12 px-1 border border-[#D5CCBA] rounded bg-white"
-              />
-            </div>
-          ))}
-        </div>
+        <button
+          onClick={() => setProbOn((v) => !v)}
+          className={`ml-2 px-2 py-1 rounded font-semibold ${probOn ? 'bg-[#7E57C2] text-white' : 'text-[#6B655A] hover:bg-[#E7E0D2]'}`}
+          title="Probability — Prediction Markets: P(Up) for Kalshi/Polymarket up-down windows"
+        >
+          Prob PM
+        </button>
         <span className="ml-auto font-mono">
           {status === 'live' && last ? (
             <>
@@ -297,8 +406,54 @@ export function DataPage() {
           {status === 'live' ? '● live' : status === 'error' ? 'no data for this ticker/interval' : 'loading…'}
         </span>
       </div>
-      {/* chart */}
-      <div ref={containerRef} className="flex-1 w-full" />
+      <div className="relative flex-1 w-full">
+        {probOn && windows.length > 0 && (
+          <div className="absolute top-2 right-2 z-10 bg-[#F1ECE2]/95 border border-[#D5CCBA] rounded shadow text-xs">
+            <table className="border-collapse">
+              <thead>
+                <tr className="text-[#6B655A]">
+                  <th className="px-2 py-1 text-left font-semibold">{ticker} window</th>
+                  <th className="px-2 py-1">Left</th>
+                  <th className="px-2 py-1">vs open</th>
+                  <th className="px-2 py-1">P(Up)</th>
+                  <th className="px-2 py-1">Model</th>
+                  <th className="px-2 py-1">Next</th>
+                  <th className="px-2 py-1">Brier (n)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {windows.map((w) => {
+                  const dPx = w.wOpen !== null && last ? last.close - w.wOpen : null
+                  const bs = w.bsN > 0 ? w.bsCal / w.bsN : null
+                  return (
+                    <tr key={w.name} className="border-t border-[#E7E0D2]">
+                      <td className="px-2 py-1 font-semibold whitespace-nowrap">{w.name}</td>
+                      <td className="px-2 py-1 text-center">{w.active ? fmtLeft(w.tau) : 'TF too high'}</td>
+                      <td className={`px-2 py-1 text-center font-mono ${(dPx ?? 0) >= 0 ? 'text-[#26a69a]' : 'text-[#ef5350]'}`}>
+                        {dPx === null ? '—' : (dPx >= 0 ? '+' : '') + dPx.toFixed(2)}
+                      </td>
+                      <td className={`px-2 py-1 text-center font-mono font-bold ${w.pUp >= 0.5 ? 'text-[#26a69a]' : 'text-[#ef5350]'}`}>
+                        {w.active ? pct(w.pUp) : '—'}
+                      </td>
+                      <td className="px-2 py-1 text-center font-mono text-[#6B655A]">{w.active ? pct(w.pModel) : '—'}</td>
+                      <td className={`px-2 py-1 text-center font-mono ${w.pNext >= 0.5 ? 'text-[#26a69a]' : 'text-[#ef5350]'}`}>
+                        {w.active ? pct(w.pNext) : '—'}
+                      </td>
+                      <td
+                        className="px-2 py-1 text-center font-mono text-[#6B655A]"
+                        title="Brier of calibrated P(Up), windows scored (coin flip = 0.250)"
+                      >
+                        {bs === null ? '—' : `${bs.toFixed(3)} (${w.nWin})`}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div ref={containerRef} className="absolute inset-0" />
+      </div>
     </div>
   )
 }
