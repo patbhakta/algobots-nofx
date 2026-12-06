@@ -65,14 +65,14 @@ export default function HeaderBar({
     setUserOpen(false)
   }, [location.pathname])
   const tabs: { page: Page; path: string; label: string; auth: boolean }[] = [
-    { page: 'data', path: ROUTES.data, label: 'Data', auth: false },
+    { page: 'data', path: ROUTES.data, label: 'Charts', auth: false },
     {
       page: 'traders',
       path: ROUTES.traders,
       label: t('configNav', language),
       auth: true,
     },
-    { page: 'planning', path: ROUTES.planning, label: 'Frontier', auth: true },
+    { page: 'planning', path: ROUTES.planning, label: 'AI', auth: true },
     {
       page: 'trader',
       path: ROUTES.dashboard,
