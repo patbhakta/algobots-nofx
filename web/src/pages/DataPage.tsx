@@ -446,8 +446,8 @@ export function DataPage() {
       } else {
         setLabels([])
       }
-    } catch {
-      /* keep the chart alive */
+    } catch (err) {
+      ;(window as unknown as { __chartErr?: unknown }).__chartErr = err
     }
   }, [candles, bars, windows, ladder, probOn, interval])
 
@@ -597,7 +597,7 @@ export function DataPage() {
         )}
         {/* calibration panel (Pine showRel) */}
         {probOn && calWin && calWin.rel.some((r) => r.n > 0) && (
-          <div className="absolute bottom-24 right-1 z-10 bg-white/95 border border-[#D5CCBA] rounded shadow text-[10px] leading-tight">
+          <div className="absolute bottom-28 right-1 z-10 bg-white/95 border border-[#D5CCBA] rounded shadow text-[10px] leading-tight">
             <table className="border-collapse">
               <thead>
                 <tr className="text-[#6B655A]">
@@ -650,7 +650,7 @@ export function DataPage() {
           labels.map((l, i) => (
             <div
               key={i}
-              className="absolute right-16 z-10 px-1.5 py-0.5 bg-white/85 rounded text-[10px] font-mono pointer-events-none whitespace-nowrap"
+              className="absolute right-56 z-10 px-1.5 py-0.5 bg-white/85 rounded text-[10px] font-mono pointer-events-none whitespace-nowrap"
               style={{ top: l.y - 7, color: l.color }}
             >
               {l.text}
