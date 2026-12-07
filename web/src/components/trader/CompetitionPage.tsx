@@ -173,7 +173,7 @@ export function CompetitionPage() {
               }}
             >
               {(leader?.total_pnl ?? 0) >= 0 ? '+' : ''}
-              {leader?.total_pnl_pct?.toFixed(2) || '0.00'}%
+              {Number(leader?.total_pnl_pct ?? 0).toFixed(2)}%
             </div>
           </div>
         </div>
@@ -291,7 +291,7 @@ export function CompetitionPage() {
                             className="text-xs md:text-sm font-bold mono"
                             style={{ color: '#1A1813' }}
                           >
-                            {trader.total_equity?.toFixed(2) || '0.00'}
+                            {Number(trader.total_equity ?? 0).toFixed(2)}
                           </div>
                         </div>
 
@@ -310,14 +310,14 @@ export function CompetitionPage() {
                             }}
                           >
                             {(trader.total_pnl ?? 0) >= 0 ? '+' : ''}
-                            {trader.total_pnl_pct?.toFixed(2) || '0.00'}%
+                            {Number(trader.total_pnl_pct ?? 0).toFixed(2)}%
                           </div>
                           <div
                             className="text-xs mono"
                             style={{ color: '#707e92' }}
                           >
                             {(trader.total_pnl ?? 0) >= 0 ? '+' : ''}
-                            {trader.total_pnl?.toFixed(2) || '0.00'}
+                            {Number(trader.total_pnl ?? 0).toFixed(2)}
                           </div>
                         </div>
 
@@ -333,7 +333,7 @@ export function CompetitionPage() {
                             {trader.position_count}
                           </div>
                           <div className="text-xs" style={{ color: '#707e92' }}>
-                            {trader.margin_used_pct.toFixed(1)}%
+                            {Number(trader.margin_used_pct ?? 0).toFixed(1)}%
                           </div>
                         </div>
 
@@ -436,7 +436,7 @@ export function CompetitionPage() {
                       >
                         {trader.total_pnl_pct != null &&
                           !isNaN(trader.total_pnl_pct)
-                          ? `${trader.total_pnl_pct >= 0 ? '+' : ''}${trader.total_pnl_pct.toFixed(2)}%`
+                          ? `${Number(trader.total_pnl_pct ?? 0) >= 0 ? '+' : ''}${Number(trader.total_pnl_pct ?? 0).toFixed(2)}%`
                           : '—'}
                       </div>
                       {hasValidData && isWinning && gap > 0 && (
