@@ -119,7 +119,6 @@ function registerPineEditorPanel() {
       mkPreset('Pat · Prob PM (Kalshi/PM)', probpmSrc, 'Probability - Prediction Markets v6 (BTC 1m)')
       mkPreset('Pat · NPC Strategy (VOO/QQQ)', npcSrc, 'Neural Probability Channel Strategy v6')
       wrap.appendChild(presets)
-      wrap.appendChild(lib)
 
       const ta = document.createElement('textarea')
       ta.value = PINE_STARTER
@@ -225,6 +224,7 @@ function registerPineEditorPanel() {
         }
       }
       refreshLib()
+      wrap.appendChild(lib)
 
       run.onclick = async () => {
         status.textContent = 'running…'
@@ -386,6 +386,7 @@ function registerBacktestPanel() {
         }
       }
       refreshLib()
+      wrap.appendChild(lib)
 
       run.onclick = async () => {
         const src = ta.value.trim()
