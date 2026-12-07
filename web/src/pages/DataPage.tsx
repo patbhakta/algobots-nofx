@@ -155,6 +155,12 @@ function registerBacktestPanel() {
             const snap = await info.context?.(['strategy', 'trades'])
             if (snap && snap.strategy) strategies.push({ h, snap })
           }
+          const posText = (st: { position: number; openPnl: number; avgPrice?: number }) => {
+            if (!st.position) return 'flat'
+            const side = st.position > 0 ? 'LONG' : 'SHORT'
+            const px = st.avgPrice === undefined ? '—' : '$' + st.avgPrice.toFixed(2)
+            return side + ' ' + Math.abs(st.position) + ' @ ' + px + ' (open P&L ' + fmtUsd(st.openPnl) + ')'
+          }
           if (strategies.length === 0) {
             html = `<div style="padding:14px;color:#6B655A;line-height:1.5">
               <b style="color:#1A1813">No strategy on this chart yet.</b><br><br>
@@ -197,7 +203,7 @@ function registerBacktestPanel() {
                   ${row(['Buy &amp; hold', fmt(st.buyHoldPct, '%')])}
                   ${row(['Equity', fmtUsd(st.equity)])}
                   ${row(['Max drawdown', fmtUsd(st.maxDrawdown)])}
-                  ${row(['Open position', st.position ? `${st.position > 0 ? 'LONG' : 'SHORT'} ${Math.abs(st.position)} @ $${(st as { avgPrice?: number }).avgPrice?.toFixed(2) ?? '—'} (open P&L ${fmtUsd(st.openPnl)})` : 'flat'])]}
+                  ${row(['Open position', posText(st)])}
                   ${row(['Trades (closed / total)', `${closed.length} / ${trades.length}`])}
                   ${row(['Win rate', winRate + '%'])}
                 </table>
