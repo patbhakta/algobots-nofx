@@ -431,7 +431,13 @@ export function DataPage() {
           }
         }
       }
-      chart.timeScale().fitContent()
+      // show the last ~180 bars like TradingView's default zoom (not all 1200)
+      try {
+        const n = candles.length
+        chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 180), to: n + 6 })
+      } catch {
+        chart.timeScale().fitContent()
+      }
       // ladder labels at their price coordinates
       if (probOn && ladder.length) {
         const out: Label[] = []
