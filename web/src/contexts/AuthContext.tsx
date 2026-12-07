@@ -55,7 +55,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     getSystemConfig()
       .then(() => {
         // No longer simulate login in admin mode; check local storage uniformly
-        const savedToken = localStorage.getItem('auth_token')
+        const savedToken = (localStorage.getItem('api_token') || localStorage.getItem('auth_token'))
         const savedUser = localStorage.getItem('auth_user')
         if (savedToken && savedUser) {
           setToken(savedToken)
@@ -99,7 +99,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .catch((err) => {
         console.error('Failed to fetch system config:', err)
         // On error, continue checking local storage
-        const savedToken = localStorage.getItem('auth_token')
+        const savedToken = (localStorage.getItem('api_token') || localStorage.getItem('auth_token'))
         const savedUser = localStorage.getItem('auth_user')
 
         if (savedToken && savedUser) {
@@ -315,7 +315,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // remotely. The reset-password page shows the operator how to run it.
 
   const logout = async () => {
-    const savedToken = localStorage.getItem('auth_token')
+    const savedToken = (localStorage.getItem('api_token') || localStorage.getItem('auth_token'))
     if (savedToken) {
       try {
         const response = await fetch('/api/logout', {

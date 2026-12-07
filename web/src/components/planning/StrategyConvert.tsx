@@ -65,7 +65,7 @@ export function StrategyConvert() {
     setError('')
     setCompiled(null)
     try {
-      const token = localStorage.getItem('auth_token') || ''
+      const token = (localStorage.getItem('api_token') || localStorage.getItem('auth_token')) || ''
       const create = await fetch('/api/studio/strategies', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },

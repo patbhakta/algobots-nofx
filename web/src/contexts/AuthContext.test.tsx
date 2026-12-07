@@ -65,7 +65,7 @@ describe('durable logout', () => {
       )
       await logout()
       await screen.findByText('signed out')
-      expect(localStorage.getItem('auth_token')).toBeNull()
+      expect((localStorage.getItem('api_token') || localStorage.getItem('auth_token'))).toBeNull()
     })
   }
 
@@ -77,7 +77,7 @@ describe('durable logout', () => {
       vi.stubGlobal('fetch', fetcher)
       await logout()
       await waitFor(() => expect(mocks.error).toHaveBeenCalled())
-      expect(localStorage.getItem('auth_token')).toBe('isolated-test-token')
+      expect((localStorage.getItem('api_token') || localStorage.getItem('auth_token'))).toBe('isolated-test-token')
       expect(screen.getByText('owner@example.test')).toBeTruthy()
     })
   }

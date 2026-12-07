@@ -21,7 +21,7 @@ export function GridRiskPanel({
 
   const fetchRiskInfo = useCallback(async () => {
     try {
-      const token = localStorage.getItem('auth_token')
+      const token = (localStorage.getItem('api_token') || localStorage.getItem('auth_token'))
       const response = await fetch(`/api/traders/${traderId}/grid-risk`, {
         headers: {
           Authorization: `Bearer ${token}`,
