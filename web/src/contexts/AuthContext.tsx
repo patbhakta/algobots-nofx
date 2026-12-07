@@ -147,12 +147,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     })
 
     const returnUrl = sessionStorage.getItem('returnUrl')
-    const nextPath = returnUrl || getPostAuthPath(mode)
-    if (returnUrl) {
-      sessionStorage.removeItem('returnUrl')
+    // Only redirect after an EXPLICIT login. On auto-login/boot we must stay
+    // on the URL the user opened — navigating to the post-auth default page
+    // hijacked deep links like /strategy and /leaderboard.
+    const current = window.location.pathname
+    const onAuthScreen = current === '/login' || current === '/register' || current === '/' || current === ''
+    if (onAuthScreen || returnUrl) {
+      const nextPath = returnUrl || getPostAuthPath(mode)
+      if (returnUrl) {
+        sessionStorage.removeItem('returnUrl')
+      }
+      navigate(nextPath)
     }
-
-    navigate(nextPath)
   }
 
   const login = async (email: string, password: string, mode?: UserMode) => {
