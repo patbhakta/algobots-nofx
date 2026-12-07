@@ -115,7 +115,10 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
           const date = new Date(normalizedTs)
           // Format time based on selected period
           let time: string
-          if (selectedHours <= 24) {
+          if (selectedHours === 0) {
+            // All history: show dates (with year when the span crosses one)
+            time = `${date.getMonth() + 1}/${date.getDate()}`
+          } else if (selectedHours <= 24) {
             // 1 day: show HH:mm
             time = date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
           } else if (selectedHours <= 72) {
