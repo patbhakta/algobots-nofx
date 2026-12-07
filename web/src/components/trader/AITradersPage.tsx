@@ -789,7 +789,7 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
           className="config-primary"
           onClick={() => navigate(ROUTES.planning)}
         >
-          Open AI <ArrowUpRight size={15} />
+          Go to AI <ArrowUpRight size={15} />
         </button>
       </header>
       <div className="config-layout">
@@ -893,7 +893,7 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
                 <div>
                   <button onClick={() => navigate(ROUTES.planning)}>
                     <span>
-                      <strong>Explore with AI</strong>
+                      <strong>Explore with the AI</strong>
                       <small>
                         Build plans with AI. Review and approve each trade
                         yourself.
