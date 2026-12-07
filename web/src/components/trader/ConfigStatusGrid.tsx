@@ -319,7 +319,7 @@ export function ConfigStatusGrid({
                     <span>
                       {getExchangeUsageInfo(exchange.id).totalCount > 0
                         ? usage(getExchangeUsageInfo(exchange.id))
-                        : 'Autopilot optional · not required for Frontier'}
+                        : 'Autopilot optional · not required for AI'}
                     </span>
                     <button
                       disabled={isExchangeAccountStatesLoading}

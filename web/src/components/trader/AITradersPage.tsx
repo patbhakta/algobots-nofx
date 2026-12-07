@@ -789,7 +789,7 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
           className="config-primary"
           onClick={() => navigate(ROUTES.planning)}
         >
-          Open Frontier <ArrowUpRight size={15} />
+          Open AI <ArrowUpRight size={15} />
         </button>
       </header>
       <div className="config-layout">
@@ -824,7 +824,7 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
           <div className="config-sidebar-note">
             <strong>You’re in control.</strong>
             <p>
-              Frontier requires approval for each trade. Autopilot runs only
+              AI requires approval for each trade. Autopilot runs only
               when you start it.
             </p>
           </div>
@@ -893,7 +893,7 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
                 <div>
                   <button onClick={() => navigate(ROUTES.planning)}>
                     <span>
-                      <strong>Explore with Frontier</strong>
+                      <strong>Explore with AI</strong>
                       <small>
                         Build plans with AI. Review and approve each trade
                         yourself.
