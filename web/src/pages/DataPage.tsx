@@ -245,7 +245,7 @@ export function DataPage() {
     let alive = true
     const load = async () => {
       try {
-        const r = await fetch(`/api/klines?symbol=${encodeURIComponent(ticker)}&interval=${interval}&limit=1500`)
+        const r = await fetch(`/api/klines?symbol=${encodeURIComponent(ticker)}&interval=${interval}&limit=60000`)
         const data: Kline[] = await r.json()
         if (!alive) return
         if (!Array.isArray(data) || data.length === 0) {
@@ -261,15 +261,18 @@ export function DataPage() {
     setStatus('loading')
     setBars([])
     load()
-    const timer = window.setInterval(load, 30000)
+    const timer = window.setInterval(load, 60000)
     return () => {
       alive = false
       window.clearInterval(timer)
     }
   }, [ticker, interval])
 
+  // the model consumes the FULL history (calibration needs samples); the chart
+  // renders only the recent tail so lightweight-charts stays fast
   const candles = useMemo<CandlestickData<Time>[]>(
-    () => bars.map((k) => ({ time: (k.openTime / 1000) as Time, open: k.open, high: k.high, low: k.low, close: k.close })),
+    () =>
+      bars.slice(-1200).map((k) => ({ time: (k.openTime / 1000) as Time, open: k.open, high: k.high, low: k.low, close: k.close })),
     [bars],
   )
 
