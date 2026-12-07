@@ -95,10 +95,10 @@ export function StrategyConvert() {
   }
 
   return (
-    <div className="rounded-xl border border-neutral-700 bg-neutral-900/80 p-4 space-y-3 text-neutral-200">
+    <div className="rounded-xl border border-neutral-200 bg-white p-4 space-y-3 text-neutral-800 shadow-sm">
       <div>
         <h2 className="text-lg font-semibold">Convert a strategy</h2>
-        <p className="text-xs opacity-60">
+        <p className="text-xs text-neutral-500">
           Paste Pine Script or plain English. The AI lane converts it to a Nautilus studio
           draft, then creates and compiles it on the engine.
         </p>
@@ -108,7 +108,7 @@ export function StrategyConvert() {
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Strategy name (optional)"
-          className="w-48 px-2 py-1.5 rounded-md border border-neutral-700 bg-neutral-800 text-sm"
+          className="w-48 px-2 py-1.5 rounded-md border border-neutral-300 bg-white text-sm text-neutral-800"
         />
         <button
           onClick={convert}
@@ -133,7 +133,7 @@ export function StrategyConvert() {
         placeholder={'// Pine Script or English…\ne.g. Buy KXBTC 15m when RSI 14 drops below 30. Exit when RSI rises above 55.'}
         spellCheck={false}
         rows={6}
-        className="w-full px-3 py-2 rounded-md border border-neutral-700 bg-neutral-800 font-mono text-xs"
+        className="w-full px-3 py-2 rounded-md border border-neutral-300 bg-white font-mono text-xs text-neutral-800 placeholder:text-neutral-400"
       />
       {error && (
         <div className="rounded-md border border-red-800 bg-red-950/40 px-3 py-2 text-xs text-red-300">{error}</div>
