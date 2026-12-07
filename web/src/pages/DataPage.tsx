@@ -107,7 +107,11 @@ function registerPineEditorPanel() {
           'padding:4px 10px;border-radius:6px;border:1px solid #C9A227;background:#F5EBD0;color:#1A1813;font-size:11px;font-weight:600;cursor:pointer;'
         b.dataset.patPreset = '1'
         b.onclick = () => {
-          ta.value = src
+          // engine compat: vela-pinets provides no syminfo.mintick (NaN'd the strike ladder)
+          ta.value = src.replace(
+            'niceStep(math.max(expMove * 0.5, syminfo.mintick))',
+            'niceStep(math.max(expMove * 0.5, 1.0))'
+          )
           run.click()
         }
         presets.appendChild(b)

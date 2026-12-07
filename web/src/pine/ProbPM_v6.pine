@@ -1,6 +1,17 @@
 //@version=6
 // Probability — Prediction Markets (Polymarket / Kalshi)
 //
+// HOW TO READ THE CHART
+//   * Dashed line per window = the price the window opened at (the line it must finish above
+//     for "Up"). Its label shows BOTH sides: "UP 62% | DOWN 38%".
+//   * Strike ladder, read like the original Breakout Probability levels:
+//       green lines ABOVE price = chance the window closes at or above that strike
+//       red lines   BELOW price = chance the window closes at or below that strike
+//     Both sides fall off as the strikes move away from price; neither side is a signal by itself.
+//   * Calibration panel (bottom right): forecasts scored at the decision point you choose,
+//     high buckets at the top. "Bias" compares the average forecast with how often windows
+//     actually settled Up; a few points either way means no systematic lean.
+//
 // Built for binary crypto contracts that settle on one price at a fixed time. There is no stop
 // loss and no take profit, only "did it close Up / above the strike?". So the indicator answers:
 //
@@ -85,6 +96,9 @@ showOpen = input.bool(true, "Show window open lines", group=gD)
 showTbl  = input.bool(true, "Show probability panel", group=gD)
 showRel  = input.bool(true, "Show calibration panel", group=gD)
 relWin   = input.int(1, "Calibration panel window (1-4)", minval=1, maxval=4, group=gD)
+cpMode   = input.string("25% elapsed", "Score forecasts at", options=["Window open", "25% elapsed", "50% elapsed", "75% elapsed", "Every bar"], group=gD,
+     tooltip="Which forecast per window goes into the Brier score and calibration table. Pick when you would actually place the bet. 'Every bar' is dominated by near-certain late-window forecasts (0-10% and 90-100%) and looks better than it is.")
+float cpFrac = cpMode == "Window open" ? 0.0 : cpMode == "25% elapsed" ? 0.25 : cpMode == "50% elapsed" ? 0.5 : cpMode == "75% elapsed" ? 0.75 : -1.0
 upCol    = input.color(color.new(color.green, 0), "Up", inline="c", group=gD)
 dnCol    = input.color(color.new(color.red, 0), "Down", inline="c", group=gD)
 //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~}
@@ -169,6 +183,9 @@ type Win
     array<int>   pendB      // this window's forecasts, scored at settlement
     array<float> pendM
     array<float> pendP
+    array<float> cpM        // checkpoint forecasts, used for Brier + calibration table
+    array<float> cpP
+    bool         cpDone
     float        bsModel
     float        bsCal
     int          bsN
@@ -191,6 +208,7 @@ newWin(string nm, bool on, int len, float mkt) =>
     Win.new(name=nm, on=on, lenMin=len, mkt=mkt, start=na, wOpen=na, full=false,
      zN=array.new_int(NB, 0), zRes=array.new_float(NB, 0.0),
      pendB=array.new_int(), pendM=array.new_float(), pendP=array.new_float(),
+     cpM=array.new_float(), cpP=array.new_float(), cpDone=false,
      bsModel=0.0, bsCal=0.0, bsN=0,
      relN=array.new_int(10, 0), relP=array.new_float(10, 0.0), relUp=array.new_int(10, 0),
      nWin=0, nUp=0, lastCol=0, uuN=0, uuUp=0, duN=0, duUp=0,
@@ -220,9 +238,13 @@ method settle(Win w, float settlePx) =>
         for j = 0 to n - 1
             int   b  = w.pendB.get(j)
             float pm = w.pendM.get(j)
-            float pc = w.pendP.get(j)
             w.zN.set(b, w.zN.get(b) + 1)
             w.zRes.set(b, w.zRes.get(b) + (o - pm))
+    int nc = w.cpP.size()
+    if nc > 0
+        for j = 0 to nc - 1
+            float pm = w.cpM.get(j)
+            float pc = w.cpP.get(j)
             w.bsModel := w.bsModel + (pm - o) * (pm - o)
             w.bsCal := w.bsCal + (pc - o) * (pc - o)
             w.bsN := w.bsN + 1
@@ -252,6 +274,9 @@ method upd(Win w, float prevClose) =>
             w.pendB.clear()
             w.pendM.clear()
             w.pendP.clear()
+            w.cpM.clear()
+            w.cpP.clear()
+            w.cpDone := false
         float tau = (w.endTime() - time_close) / 60000.0
         [pm, pc, b] = w.prob(math.log(close / w.wOpen), tau)
         w.pModel := pm
@@ -261,6 +286,12 @@ method upd(Win w, float prevClose) =>
             w.pendB.push(b)
             w.pendM.push(pm)
             w.pendP.push(pc)
+            float lenM    = (w.endTime() - w.start) / 60000.0
+            float elapsed = 1 - tau / lenM
+            if cpFrac < 0 or (not w.cpDone and elapsed >= cpFrac)
+                w.cpM.push(pm)
+                w.cpP.push(pc)
+                w.cpDone := true
         float pUU = (w.uuUp + 1.0) / (w.uuN + 2.0)
         float pDU = (w.duUp + 1.0) / (w.duN + 2.0)
         w.pNext := pc * pUU + (1 - pc) * pDU
@@ -309,8 +340,8 @@ drawOpen(Win w) =>
     if w.active() and not na(w.wOpen)
         int   tEnd = w.endTime()
         color c    = w.pUp >= 0.5 ? upCol : dnCol
-        allLines.push(line.new(w.start, w.wOpen, tEnd, w.wOpen, xloc=xloc.bar_time, color=c, width=1, style=line.style_dashed))
-        allLabels.push(label.new(tEnd, w.wOpen, w.name + " open · Up " + pct(w.pUp),
+        allLines.push(line.new(w.start, w.wOpen, tEnd, w.wOpen, xloc=xloc.bar_time, color=color.new(chart.fg_color, 50), width=1, style=line.style_dashed))
+        allLabels.push(label.new(tEnd, w.wOpen, w.name + " open · UP " + pct(w.pUp) + " | DOWN " + pct(1 - w.pUp),
          xloc=xloc.bar_time, style=label.style_label_left, color=color.new(color.black, 100), textcolor=c, size=size.small))
 
 if barstate.islast
@@ -328,15 +359,19 @@ if barstate.islast
     Win kw = pickWin(kWin)
     if kOn and kw.active() and not na(kw.wOpen) and sigMin > 0
         float expMove = close * sigMin * math.sqrt(math.max(kw.tau, 1))
-        float stepK   = kStep > 0 ? kStep : niceStep(math.max(expMove * 0.5, 1.0))
+        float stepK   = kStep > 0 ? kStep : niceStep(math.max(expMove * 0.5, syminfo.mintick))
         float center  = math.round(close / stepK) * stepK
         int   tEnd    = kw.endTime()
+        // Like the original levels: strikes above price show P(close >= K) in green,
+        // strikes below price show P(close <= K) in red, so each side reads as "chance to get there".
         for i = -kN to kN
             float K = center + i * stepK
             [pm, pc, b] = kw.prob(math.log(close / K), kw.tau)
-            color c = color.from_gradient(pc, 0.0, 1.0, dnCol, upCol)
-            allLines.push(line.new(time, K, tEnd, K, xloc=xloc.bar_time, color=color.new(c, 40), width=1, style=line.style_dotted))
-            allLabels.push(label.new(tEnd, K, "≥ " + str.tostring(K, format.mintick) + "  " + pct(pc),
+            bool  above = K >= close
+            color c     = above ? upCol : dnCol
+            float pSide = above ? pc : 1 - pc
+            allLines.push(line.new(time, K, tEnd, K, xloc=xloc.bar_time, color=color.new(c, 30), width=1, style=line.style_dotted))
+            allLabels.push(label.new(tEnd, K, (above ? "≥ " : "≤ ") + str.tostring(K, format.mintick) + "  " + pct(pSide),
              xloc=xloc.bar_time, style=label.style_label_left, color=color.new(color.black, 100), textcolor=c, size=size.small))
 //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~}
 
@@ -360,8 +395,8 @@ rowWin(Win w, int r) =>
             cell(tbl, 1, r, fmtLeft(w.tau), chart.fg_color)
             cell(tbl, 2, r, (dPx >= 0 ? "+" : "") + str.tostring(dPx, format.mintick), dPx >= 0 ? upCol : dnCol, "Price minus the window's open")
             cell(tbl, 3, r, "±" + str.tostring(sdPx, format.mintick), chart.fg_color, "One standard deviation of the move left until settlement")
-            cell(tbl, 4, r, pct(w.pUp), w.pUp >= 0.5 ? upCol : dnCol, "Calibrated chance this window settles Up")
-            cell(tbl, 5, r, pct(w.pModel), color.gray, "Raw volatility model before calibration")
+            cell(tbl, 4, r, pct(w.pUp), upCol, "Calibrated chance this window settles Up (raw model: " + pct(w.pModel) + ")")
+            cell(tbl, 5, r, pct(1 - w.pUp), dnCol, "Calibrated chance this window settles Down")
             cell(tbl, 6, r, pct(w.pNext), w.pNext >= 0.5 ? upCol : dnCol, "Chance the NEXT window settles Up")
             cell(tbl, 7, r, na(bs) ? "—" : str.tostring(bs, "0.000") + " (" + str.tostring(w.nWin) + ")", chart.fg_color, "Brier score of the calibrated P(Up), and windows scored")
             cell(tbl, 8, r, tradeText(w.pUp, w.mkt, "UP", "DOWN"), chart.fg_color, "Side with the edge vs the market price, net of fees, and fractional-Kelly bet size")
@@ -372,9 +407,9 @@ if barstate.islast and showTbl
     cell(tbl, 1, 0, "Left", chart.fg_color)
     cell(tbl, 2, 0, "vs open", chart.fg_color)
     cell(tbl, 3, 0, "1σ left", chart.fg_color)
-    cell(tbl, 4, 0, "P(Up)", chart.fg_color)
-    cell(tbl, 5, 0, "Model", chart.fg_color)
-    cell(tbl, 6, 0, "Next", chart.fg_color)
+    cell(tbl, 4, 0, "UP", upCol)
+    cell(tbl, 5, 0, "DOWN", dnCol)
+    cell(tbl, 6, 0, "Next Up", chart.fg_color)
     cell(tbl, 7, 0, "Brier (n)", chart.fg_color)
     cell(tbl, 8, 0, "Trade", chart.fg_color)
     rowWin(w1, 1)
@@ -388,8 +423,8 @@ if barstate.islast and showTbl
             cell(tbl, 0, 5, "≥ " + str.tostring(kStrike, format.mintick), chart.fg_color, "Your strike, settling with window " + str.tostring(kWin))
             cell(tbl, 1, 5, fmtLeft(kw.tau), chart.fg_color)
             cell(tbl, 2, 5, (close >= kStrike ? "+" : "") + str.tostring(close - kStrike, format.mintick), close >= kStrike ? upCol : dnCol)
-            cell(tbl, 4, 5, pct(pc), pc >= 0.5 ? upCol : dnCol)
-            cell(tbl, 5, 5, pct(pm), color.gray)
+            cell(tbl, 4, 5, "YES " + pct(pc), upCol, "Chance of settling at or above your strike")
+            cell(tbl, 5, 5, "NO " + pct(1 - pc), dnCol)
             cell(tbl, 8, 5, tradeText(pc, kPx, "YES", "NO"), chart.fg_color)
     if chartS > 300
         cell(tbl, 0, 6, "Use a 1-minute chart for the most accurate windows", color.orange)
@@ -397,34 +432,51 @@ if barstate.islast and showTbl
 //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~}
 
 // ~~ Calibration panel {
-var table rel = table.new(position.bottom_right, 4, 14, frame_color=color.new(color.gray, 50), frame_width=2,
+var table rel = table.new(position.bottom_right, 4, 15, frame_color=color.new(color.gray, 50), frame_width=2,
  border_color=chart.bg_color, border_width=1)
 
 if barstate.islast and showRel
     Win cw = pickWin(relWin)
-    table.clear(rel, 0, 0, 3, 13)
-    cell(rel, 0, 0, "Calibration: " + cw.name, chart.fg_color)
+    table.clear(rel, 0, 0, 3, 14)
+    cell(rel, 0, 0, "Calibration: " + cw.name + " @ " + cpMode, chart.fg_color,
+     "One forecast per window, taken at the point chosen in 'Score forecasts at'.")
     table.merge_cells(rel, 0, 0, 3, 0)
-    cell(rel, 0, 1, "Said", chart.fg_color, "Forecast bucket")
-    cell(rel, 1, 1, "Avg P", chart.fg_color, "Average forecast in the bucket")
-    cell(rel, 2, 1, "Happened", chart.fg_color, "How often the window actually settled Up")
-    cell(rel, 3, 1, "n", chart.fg_color, "Forecasts in the bucket (one per bar)")
-    for i = 0 to 9
+    cell(rel, 0, 1, "Said Up", chart.fg_color, "Forecast bucket for P(Up)")
+    cell(rel, 1, 1, "Avg said", chart.fg_color, "Average forecast in the bucket")
+    cell(rel, 2, 1, "Was Up", chart.fg_color, "How often those windows actually settled Up. Close to 'Avg said' = well calibrated.")
+    cell(rel, 3, 1, "n", chart.fg_color, "Forecasts in the bucket")
+    int   totN = 0
+    float totP = 0.0
+    int   totU = 0
+    for k = 0 to 9
+        int   i   = 9 - k                         // 90-100% at the top
         int   n   = cw.relN.get(i)
         float avg = n > 0 ? cw.relP.get(i) / n : na
         float hit = n > 0 ? float(cw.relUp.get(i)) / n : na
-        color hc  = na(hit) ? color.gray : math.abs(hit - avg) <= 0.05 ? color.green : math.abs(hit - avg) <= 0.10 ? color.orange : color.red
-        cell(rel, 0, 2 + i, str.tostring(i * 10) + "-" + str.tostring(i * 10 + 10) + "%", chart.fg_color)
-        cell(rel, 1, 2 + i, pct(avg), chart.fg_color)
-        cell(rel, 2, 2 + i, pct(hit), hc)
-        cell(rel, 3, 2 + i, str.tostring(n), color.gray)
+        totN += n
+        totP += cw.relP.get(i)
+        totU += cw.relUp.get(i)
+        color hc  = na(hit) or n < 10 ? color.gray : math.abs(hit - avg) <= 0.05 ? color.green : math.abs(hit - avg) <= 0.10 ? color.orange : color.red
+        color rc  = n > 0 ? chart.fg_color : color.gray
+        cell(rel, 0, 2 + k, str.tostring(i * 10) + "-" + str.tostring(i * 10 + 10) + "%", rc)
+        cell(rel, 1, 2 + k, pct(avg), rc)
+        cell(rel, 2, 2 + k, pct(hit), hc, n > 0 and n < 10 ? "Fewer than 10 samples: too few to judge" : "")
+        cell(rel, 3, 2 + k, str.tostring(n), color.gray)
+    float avgAll = totN > 0 ? totP / totN : na
+    float upAll  = totN > 0 ? float(totU) / totN : na
+    float bias   = avgAll - upAll
+    string biasTxt = na(bias) ? "—" : math.abs(bias) <= 0.03 ? "no lean" : bias > 0 ? "leans Up" : "leans Down"
+    cell(rel, 0, 12, "Bias: avg said Up " + pct(avgAll) + " · actually Up " + pct(upAll) + " → " + biasTxt,
+     na(bias) ? color.gray : math.abs(bias) <= 0.03 ? color.green : color.orange,
+     "Checks for a systematic lean. Within ±3 points = no lean.")
+    table.merge_cells(rel, 0, 12, 3, 12)
     float bsM = cw.bsN > 0 ? cw.bsModel / cw.bsN : na
     float bsC = cw.bsN > 0 ? cw.bsCal / cw.bsN : na
-    cell(rel, 0, 12, "Brier model " + (na(bsM) ? "—" : str.tostring(bsM, "0.0000")) +
+    cell(rel, 0, 13, "Brier model " + (na(bsM) ? "—" : str.tostring(bsM, "0.0000")) +
      " · calibrated " + (na(bsC) ? "—" : str.tostring(bsC, "0.0000")) + " · coin flip 0.2500",
-     chart.fg_color, "Lower is better. Scored on every bar's forecast once its window settled.")
-    table.merge_cells(rel, 0, 12, 3, 12)
-    cell(rel, 0, 13, "Windows " + str.tostring(cw.nWin) + " · settled Up " +
-     pct(cw.nWin > 0 ? float(cw.nUp) / cw.nWin : na), color.gray)
+     chart.fg_color, "Lower is better; below 0.25 beats guessing 50/50.")
     table.merge_cells(rel, 0, 13, 3, 13)
+    cell(rel, 0, 14, "Windows " + str.tostring(cw.nWin) + " · settled Up " +
+     pct(cw.nWin > 0 ? float(cw.nUp) / cw.nWin : na), color.gray)
+    table.merge_cells(rel, 0, 14, 3, 14)
 //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~}
