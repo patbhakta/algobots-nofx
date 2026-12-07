@@ -158,16 +158,31 @@ function registerBacktestPanel() {
         'border:1px solid #D5CCBA;border-radius:6px;padding:8px;font-family:ui-monospace,monospace;font-size:11px;color:#1A1813;background:#fff;outline:none;resize:vertical;'
       ta.placeholder = 'Paste your strategy() script here…'
       const row = document.createElement('div')
-      row.style.cssText = 'display:flex;align-items:center;gap:8px;'
+      row.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;'
       const daysSel = document.createElement('select')
-      for (const d of [1, 7, 14, 30]) {
+      for (const d of [1, 7, 14, 30, 0]) {
         const o = document.createElement('option')
         o.value = String(d)
-        o.textContent = d + ' day' + (d > 1 ? 's' : '') + ' of 1m bars'
+        o.textContent = d === 0 ? 'all bars' : d + ' day' + (d > 1 ? 's' : '') + ' of 1m bars'
         daysSel.appendChild(o)
       }
       daysSel.value = '30'
-      daysSel.style.cssText = 'border:1px solid #D5CCBA;border-radius:6px;padding:5px 6px;font-size:11px;background:#fff;'
+      const symSel = document.createElement('select')
+      for (const sym of ['BTC', 'VOO', 'QQQ']) {
+        const o = document.createElement('option')
+        o.value = sym
+        o.textContent = sym + ' 1m'
+        symSel.appendChild(o)
+      }
+      const engSel = document.createElement('select')
+      for (const [id, label] of [['pinewasm', 'PineWASM (fast)'], ['pinets', 'PineTS']]) {
+        const o = document.createElement('option')
+        o.value = id
+        o.textContent = label
+        engSel.appendChild(o)
+      }
+      for (const sel of [daysSel, symSel, engSel])
+        sel.style.cssText = 'border:1px solid #D5CCBA;border-radius:6px;padding:5px 6px;font-size:11px;background:#fff;'
       const run = document.createElement('button')
       run.textContent = 'Run backtest'
       run.style.cssText =
@@ -176,6 +191,8 @@ function registerBacktestPanel() {
       status.style.cssText = 'font-size:11px;color:#6B655A;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'
       row.appendChild(run)
       row.appendChild(daysSel)
+      row.appendChild(symSel)
+      row.appendChild(engSel)
       row.appendChild(status)
       head.appendChild(hint)
       head.appendChild(ta)
@@ -196,28 +213,53 @@ function registerBacktestPanel() {
         status.style.color = '#6B655A'
         out.innerHTML = ''
         try {
-          const [{ PineTS }, days] = await Promise.all([import('pinets'), Promise.resolve(Number(daysSel.value))])
-          const limit = Math.min(days * 1440, 43200)
+          const symbol = symSel.value
+          const engine = engSel.value
+          const days = Number(daysSel.value)
+          const limit = days === 0 ? 100000 : Math.min(days * 1440, 43200)
           status.textContent = 'fetching ' + limit + ' bars…'
-          const r = await fetch('/api/klines?symbol=BTC&interval=1m&limit=' + limit)
+          const r = await fetch('/api/klines?symbol=' + symbol + '&interval=1m&limit=' + limit)
           const rows = await r.json()
           if (!Array.isArray(rows) || rows.length < 10) throw new Error('no bars from the warehouse')
           rows.sort((a: { openTime: number }, b: { openTime: number }) => a.openTime - b.openTime)
           status.textContent = 'running backtest on ' + rows.length + ' bars…'
-          const pine = new PineTS(rows, 'BTC', '1', rows.length)
-          const ctx = await pine.run(src)
-          const st = (ctx as { strategy?: Record<string, unknown> }).strategy
-          if (!st) throw new Error('this is not a strategy() script')
+          let st: Record<string, unknown>
+          if (engine === 'pinewasm') {
+            const { initSync, compileAndRun } = await import('@aiedge/pinewasm')
+            const wasmUrl = (await import('@aiedge/pinewasm/pinewasm_bg.wasm?url')).default
+            const mod = await WebAssembly.instantiateStreaming(fetch(wasmUrl))
+            initSync({ module: mod.module })
+            const t0 = performance.now()
+            const res = compileAndRun(src, {
+              open: rows.map((x: { open: number }) => x.open),
+              high: rows.map((x: { high: number }) => x.high),
+              low: rows.map((x: { low: number }) => x.low),
+              close: rows.map((x: { close: number }) => x.close),
+              volume: rows.map((x: { volume: number }) => x.volume),
+              time: rows.map((x: { openTime: number }) => x.openTime),
+            })
+            const stOut = (res as { strategy?: Record<string, unknown> }).strategy
+            if (!stOut) throw new Error('not a strategy() script (or it failed to compile)')
+            st = { ...stOut, _engineMs: performance.now() - t0 }
+          } else {
+            const { PineTS } = await import('pinets')
+            const t0 = performance.now()
+            const pine = new PineTS(rows, symbol, '1', rows.length)
+            const ctx = await pine.run(src)
+            const stOut = (ctx as { strategy?: Record<string, unknown> }).strategy
+            if (!stOut) throw new Error('this is not a strategy() script')
+            st = { ...stOut, _engineMs: performance.now() - t0 }
+          }
           const num = (v: unknown) => (typeof v === 'number' ? v : undefined)
           const trades = (st.closedtrades as Array<Record<string, unknown>>) || []
           const openT = (st.opentrades as Array<Record<string, unknown>>) || []
           const wins = num(st.wintrades) ?? 0
           const losses = num(st.losstrades) ?? 0
           const even = num(st.eventrades) ?? 0
-          const net = num(st.netprofit)
+          const net = num(st.netprofit) ?? num(st.netProfit)
           const bh = num(st.buy_and_hold_per_gain)
           const srows: string[][] = [
-            ['Bars tested', String(rows.length)],
+            ['Symbol / bars', symbol + ' · ' + String(rows.length) + ' (' + Math.round(Number(st._engineMs)) + 'ms ' + engine + ')'],
             ['Net profit', (net === undefined ? '—' : '$' + net.toFixed(2)) + ' (buy&hold ' + (bh === undefined ? '—' : bh.toFixed(2) + '%') + ')'],
             ['Gross profit / loss', '$' + (num(st.grossprofit) ?? 0).toFixed(2) + ' / $' + (num(st.grossloss) ?? 0).toFixed(2)],
             ['Closed trades', String(trades.length) + ' (' + openT.length + ' open)'],
