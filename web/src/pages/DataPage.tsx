@@ -210,13 +210,13 @@ function runModel(bars: Kline[], chartSec: number, volHL: number, kPrior: number
 }
 
 // strike ladder for the given window at the last bar (Pine kOn block)
-function strikeLadder(w: WinResult, close: number, kN = 4, fixedStep = 0) {
+function strikeLadder(w: WinResult, close: number, kN = 2, fixedStep = 0) {
   if (!w.active || w.sigMin === null || w.tau === null || w.tau <= 0) return []
   const expMove = close * w.sigMin * Math.sqrt(Math.max(w.tau, 1))
   let step = fixedStep
   if (!step) {
-    const m = Math.pow(10, Math.floor(Math.log10(Math.max(expMove * 0.5, 1))))
-    const n = (expMove * 0.5) / m
+    const m = Math.pow(10, Math.floor(Math.log10(Math.max(expMove, 1))))
+    const n = expMove / m
     step = (n < 1.5 ? 1.0 : n < 2.25 ? 2.0 : n < 3.5 ? 2.5 : n < 7.5 ? 5.0 : 10.0) * m
   }
   const center = Math.round(close / step) * step
