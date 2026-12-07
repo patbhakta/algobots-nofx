@@ -885,6 +885,36 @@ function StrategyTruthList({
   )
 }
 
+
+function StrategyStatusStrip({ strategies }: { strategies: { name: string; kind?: string | null }[] }) {
+  const seen = new Set<string>()
+  const rows = strategies.filter((r) => {
+    const k = r.name.trim().toLowerCase()
+    if (seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
+  const running = rows.filter((r) => (r.kind ?? '') === 'nofx-studio')
+  const backtests = rows.filter((r) => (r.kind ?? '') === 'studio-backtest')
+  const drafts = rows.filter((r) => ['studio-draft', 'condition_dsl', 'ai-draft'].includes(r.kind ?? ''))
+  return (
+    <div className="rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg-lighter p-4">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+        <span className="font-semibold text-nofx-text">Engine status</span>
+        <span className="flex items-center gap-1.5 text-nofx-success">
+          <span className="h-1.5 w-1.5 rounded-full bg-nofx-success" />
+          Running in Nautilus: {running.length === 0 ? 'none' : running.map((r) => r.name).join(', ')}
+        </span>
+        <span className="text-nofx-text-muted">Drafts: {drafts.length}</span>
+        <span className="text-nofx-text-muted">Backtest results: {backtests.length} (not tradeable)</span>
+      </div>
+      <div className="mt-1.5 text-xs text-nofx-text-muted">
+        Backtests are historical results only. Convert a strategy on the AI tab, then compile it to deploy it to paper.
+      </div>
+    </div>
+  )
+}
+
 export function StrategyStudioPage() {
   const { token: shellToken } = useAuth()
   // ALG-3480: control-plane token = algobots-api JWT when present
@@ -1408,6 +1438,7 @@ export function StrategyStudioPage() {
 
         <main className="overflow-y-auto p-5">
           <div className="mx-auto max-w-7xl space-y-6">
+            <StrategyStatusStrip strategies={strategies} />
             <ArmGrid token={token} />
             <CoinflipStrategyCard
               token={token}
