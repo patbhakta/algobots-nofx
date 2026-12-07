@@ -119,6 +119,7 @@ function registerPineEditorPanel() {
       mkPreset('Pat · Prob PM (Kalshi/PM)', probpmSrc, 'Probability - Prediction Markets v6 (BTC 1m)')
       mkPreset('Pat · NPC Strategy (VOO/QQQ)', npcSrc, 'Neural Probability Channel Strategy v6')
       wrap.appendChild(presets)
+      wrap.appendChild(lib)
 
       const ta = document.createElement('textarea')
       ta.value = PINE_STARTER
@@ -135,9 +136,95 @@ function registerPineEditorPanel() {
         'padding:6px 14px;border-radius:8px;border:none;background:#1A1813;color:#F1ECE2;font-weight:600;font-size:12px;cursor:pointer;'
       const status = document.createElement('span')
       status.style.cssText = 'font-size:11px;color:#6B655A;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'
+      const save = document.createElement('button')
+      save.textContent = 'Save'
+      save.title = 'Save this script to your library'
+      save.style.cssText =
+        'padding:6px 14px;border-radius:8px;border:1px solid #1A1813;background:#F1ECE2;color:#1A1813;font-weight:600;font-size:12px;cursor:pointer;'
+      save.onclick = async () => {
+        const m = (ta.value || '').match(/(?:indicator|strategy)\s*\(\s*"([^"]+)"/)
+        const def = m ? m[1] : ''
+        const name = prompt('Save script as (name):', def)
+        if (!name) return
+        try {
+          const res = await fetch('/api/pine-scripts/' + encodeURIComponent(name), {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ source: ta.value }),
+          })
+          if (!res.ok) throw new Error('save failed')
+          status.textContent = '✓ saved "' + name + '"'
+          status.style.color = '#26a69a'
+          refreshLib()
+        } catch {
+          status.textContent = 'save failed'
+          status.style.color = '#ef5350'
+        }
+      }
       row.appendChild(run)
+      row.appendChild(save)
       row.appendChild(status)
       wrap.appendChild(row)
+
+      // ---- saved-script library (server-backed) ----
+      const lib = document.createElement('div')
+      lib.style.cssText = 'margin-top:8px;'
+      const libHdr = document.createElement('div')
+      libHdr.textContent = 'My saved scripts'
+      libHdr.style.cssText = 'font-size:10px;font-weight:700;color:#6B655A;letter-spacing:0.04em;text-transform:uppercase;margin-bottom:4px;'
+      lib.appendChild(libHdr)
+      const libList = document.createElement('div')
+      libList.style.cssText = 'display:flex;flex-direction:column;gap:3px;'
+      lib.appendChild(libList)
+      const refreshLib = async () => {
+        libList.textContent = ''
+        try {
+          const res = await fetch('/api/pine-scripts')
+          if (!res.ok) throw new Error('list failed')
+          const data = await res.json()
+          for (const sc of data.scripts || []) {
+            const row = document.createElement('div')
+            row.style.cssText = 'display:flex;align-items:center;gap:6px;'
+            const load = document.createElement('button')
+            load.textContent = sc.name
+            load.title = 'Load into the editor'
+            load.style.cssText =
+              'flex:1;text-align:left;padding:3px 8px;border-radius:6px;border:1px solid #EAE3D4;background:#F1ECE2;color:#1A1813;font-size:11px;cursor:pointer;'
+            load.onclick = async () => {
+              const r = await fetch('/api/pine-scripts/' + encodeURIComponent(sc.name))
+              if (r.ok) {
+                const d = await r.json()
+                ta.value = d.source
+              }
+            }
+            const del = document.createElement('button')
+            del.textContent = '✕'
+            del.title = 'Delete'
+            del.style.cssText =
+              'padding:3px 8px;border-radius:6px;border:1px solid #EAE3D4;background:#F1ECE2;color:#B03A2E;font-size:11px;cursor:pointer;'
+            del.onclick = async () => {
+              if (!confirm('Delete ' + sc.name + '?')) return
+              await fetch('/api/pine-scripts/' + encodeURIComponent(sc.name), { method: 'DELETE' })
+              refreshLib()
+            }
+            row.appendChild(load)
+            row.appendChild(del)
+            libList.appendChild(row)
+          }
+          if (!(data.scripts || []).length) {
+            const empty = document.createElement('div')
+            empty.textContent = 'Nothing saved yet — edit a script and hit “Save”.'
+            empty.style.cssText = 'font-size:11px;color:#6B655A;'
+            libList.appendChild(empty)
+          }
+        } catch {
+          const err = document.createElement('div')
+          err.textContent = 'Could not load saved scripts.'
+          err.style.cssText = 'font-size:11px;color:#B03A2E;'
+          libList.appendChild(err)
+        }
+      }
+      refreshLib()
 
       run.onclick = async () => {
         status.textContent = 'running…'
@@ -146,7 +233,6 @@ function registerPineEditorPanel() {
           const chart = _ctx.chart
           const result = await chart.runScript(ta.value)
           if (result && result.ok) {
-            chart.addIndicator(ta.value)
             status.textContent = '✓ added to chart'
             status.style.color = '#26a69a'
           } else {
@@ -240,6 +326,66 @@ function registerBacktestPanel() {
       const out = document.createElement('div')
       out.style.cssText = 'padding:12px;overflow:auto;'
       root.appendChild(out)
+
+      // ---- saved-script library (server-backed) ----
+      const lib = document.createElement('div')
+      lib.style.cssText = 'margin-top:8px;'
+      const libHdr = document.createElement('div')
+      libHdr.textContent = 'My saved scripts'
+      libHdr.style.cssText = 'font-size:10px;font-weight:700;color:#6B655A;letter-spacing:0.04em;text-transform:uppercase;margin-bottom:4px;'
+      lib.appendChild(libHdr)
+      const libList = document.createElement('div')
+      libList.style.cssText = 'display:flex;flex-direction:column;gap:3px;'
+      lib.appendChild(libList)
+      const refreshLib = async () => {
+        libList.textContent = ''
+        try {
+          const res = await fetch('/api/pine-scripts')
+          if (!res.ok) throw new Error('list failed')
+          const data = await res.json()
+          for (const sc of data.scripts || []) {
+            const row = document.createElement('div')
+            row.style.cssText = 'display:flex;align-items:center;gap:6px;'
+            const load = document.createElement('button')
+            load.textContent = sc.name
+            load.title = 'Load into the editor'
+            load.style.cssText =
+              'flex:1;text-align:left;padding:3px 8px;border-radius:6px;border:1px solid #EAE3D4;background:#F1ECE2;color:#1A1813;font-size:11px;cursor:pointer;'
+            load.onclick = async () => {
+              const r = await fetch('/api/pine-scripts/' + encodeURIComponent(sc.name))
+              if (r.ok) {
+                const d = await r.json()
+                ta.value = d.source
+              }
+            }
+            const del = document.createElement('button')
+            del.textContent = '✕'
+            del.title = 'Delete'
+            del.style.cssText =
+              'padding:3px 8px;border-radius:6px;border:1px solid #EAE3D4;background:#F1ECE2;color:#B03A2E;font-size:11px;cursor:pointer;'
+            del.onclick = async () => {
+              if (!confirm('Delete ' + sc.name + '?')) return
+              await fetch('/api/pine-scripts/' + encodeURIComponent(sc.name), { method: 'DELETE' })
+              refreshLib()
+            }
+            row.appendChild(load)
+            row.appendChild(del)
+            libList.appendChild(row)
+          }
+          if (!(data.scripts || []).length) {
+            const empty = document.createElement('div')
+            empty.textContent = 'Nothing saved yet — edit a script and hit “Save”.'
+            empty.style.cssText = 'font-size:11px;color:#6B655A;'
+            libList.appendChild(empty)
+          }
+        } catch {
+          const err = document.createElement('div')
+          err.textContent = 'Could not load saved scripts.'
+          err.style.cssText = 'font-size:11px;color:#B03A2E;'
+          libList.appendChild(err)
+        }
+      }
+      refreshLib()
 
       run.onclick = async () => {
         const src = ta.value.trim()
