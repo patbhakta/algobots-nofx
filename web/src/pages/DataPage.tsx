@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { VelaWorkspace } from '@luxalgo/vela/workspace'
 import { registerSidePanel } from '@luxalgo/vela'
+import { registerIcon, svg16 } from '@luxalgo/vela/ui'
 import { PineWorkerEngine } from '@luxalgo/vela-pinets'
 import probpmSrc from '../pine/ProbPM_v6.pine?raw'
 import npcSrc from '../pine/NPC_Strategy_v6.pine?raw'
@@ -63,11 +64,18 @@ const PINE_STARTER = `//@version=6
 indicator("My study", overlay=true)
 plot(ta.ema(close, 20), "EMA 20", color=color.orange)`
 
+function registerAlgoBotsIcons() {
+  // </> brackets for the Pine editor
+  registerIcon('algobots-pine', svg16('<path d="M5.5 3.5 2 8l3.5 4.5M10.5 3.5 14 8l-3.5 4.5"/>'))
+  // rising bars for the backtest panel
+  registerIcon('algobots-backtest', svg16('<path d="M2.5 13.5V9.5M6.5 13.5V5.5M10.5 13.5V7.5M14 13.5V3.5"/>'))
+}
+
 function registerPineEditorPanel() {
   registerSidePanel({
     id: 'algobots.pine',
     title: 'Pine editor',
-    icon: 'code',
+    icon: 'algobots-pine',
     width: 440,
     resizable: true,
     minWidth: 320,
@@ -159,7 +167,7 @@ function registerBacktestPanel() {
   registerSidePanel({
     id: 'algobots.backtest',
     title: 'Backtest',
-    icon: 'chart',
+    icon: 'algobots-backtest',
     width: 400,
     resizable: true,
     minWidth: 300,
@@ -368,6 +376,7 @@ export function DataPage() {
   useEffect(() => {
     if (!velaRef.current || wsRef.current) return
     try {
+      registerAlgoBotsIcons()
       registerPineEditorPanel()
       registerBacktestPanel()
     } catch {
