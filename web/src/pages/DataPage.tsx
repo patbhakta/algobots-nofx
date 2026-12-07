@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   createChart,
   CandlestickSeries,
+  HistogramSeries,
   LineSeries,
   type IChartApi,
   type ISeriesApi,
@@ -213,6 +214,7 @@ export function DataPage() {
   const containerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const candleRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
+  const volRef = useRef<ISeriesApi<'Histogram'> | null>(null)
   const overlayRefs = useRef<Record<string, ISeriesApi<'Line'>>>({})
 
   useEffect(() => {
@@ -231,12 +233,25 @@ export function DataPage() {
       wickDownColor: '#ef5350',
       borderVisible: false,
     })
+    // volume in its own bottom pane, like TradingView
+    const vol = chart.addSeries(
+      HistogramSeries,
+      { priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false },
+      1,
+    )
+    try {
+      chart.panes()[1]?.setHeight(90)
+    } catch {
+      /* pane sizing best-effort */
+    }
+    volRef.current = vol
     chartRef.current = chart
     candleRef.current = series
     return () => {
       chart.remove()
       chartRef.current = null
       candleRef.current = null
+      volRef.current = null
       overlayRefs.current = {}
     }
   }, [])
@@ -288,6 +303,15 @@ export function DataPage() {
     if (!series || !chart || bars.length === 0) return
     try {
       series.setData(candles)
+      if (volRef.current) {
+        volRef.current.setData(
+          bars.slice(-1200).map((k) => ({
+            time: (k.openTime / 1000) as Time,
+            value: k.volume,
+            color: k.close >= k.open ? 'rgba(38,166,154,0.45)' : 'rgba(239,83,80,0.45)',
+          })),
+        )
+      }
       for (const [, s] of Object.entries(overlayRefs.current)) {
         try {
           chart.removeSeries(s)
@@ -411,17 +435,17 @@ export function DataPage() {
       </div>
       <div className="relative flex-1 w-full">
         {probOn && windows.length > 0 && (
-          <div className="absolute top-2 right-2 z-10 bg-[#F1ECE2]/95 border border-[#D5CCBA] rounded shadow text-xs">
-            <table className="border-collapse">
+          <div className="absolute top-1 right-1 z-10 bg-white/95 border border-[#D5CCBA] rounded shadow text-[10px] leading-tight pointer-events-none">
+            <table className="border-collapse table-fixed">
               <thead>
                 <tr className="text-[#6B655A]">
-                  <th className="px-2 py-1 text-left font-semibold">{ticker} window</th>
-                  <th className="px-2 py-1">Left</th>
-                  <th className="px-2 py-1">vs open</th>
-                  <th className="px-2 py-1">P(Up)</th>
-                  <th className="px-2 py-1">Model</th>
-                  <th className="px-2 py-1">Next</th>
-                  <th className="px-2 py-1">Brier (n)</th>
+                  <th className="px-1.5 py-0.5 text-left font-semibold">{ticker} window</th>
+                  <th className="px-1.5 py-0.5 whitespace-nowrap">Left</th>
+                  <th className="px-1.5 py-0.5 whitespace-nowrap">vs open</th>
+                  <th className="px-1.5 py-0.5 whitespace-nowrap">P(Up)</th>
+                  <th className="px-1.5 py-0.5 whitespace-nowrap">Model</th>
+                  <th className="px-1.5 py-0.5 whitespace-nowrap">Next</th>
+                  <th className="px-1.5 py-0.5 whitespace-nowrap">Brier (n)</th>
                 </tr>
               </thead>
               <tbody>
@@ -430,20 +454,20 @@ export function DataPage() {
                   const bs = w.bsN > 0 ? w.bsCal / w.bsN : null
                   return (
                     <tr key={w.name} className="border-t border-[#E7E0D2]">
-                      <td className="px-2 py-1 font-semibold whitespace-nowrap">{w.name}</td>
-                      <td className="px-2 py-1 text-center">{w.active ? fmtLeft(w.tau) : 'TF too high'}</td>
+                      <td className="px-1.5 py-0.5 font-semibold whitespace-nowrap">{w.name}</td>
+                      <td className="px-1.5 py-0.5 text-center">{w.active ? fmtLeft(w.tau) : 'TF too high'}</td>
                       <td className={`px-2 py-1 text-center font-mono ${(dPx ?? 0) >= 0 ? 'text-[#26a69a]' : 'text-[#ef5350]'}`}>
                         {dPx === null ? '—' : (dPx >= 0 ? '+' : '') + dPx.toFixed(2)}
                       </td>
                       <td className={`px-2 py-1 text-center font-mono font-bold ${w.pUp >= 0.5 ? 'text-[#26a69a]' : 'text-[#ef5350]'}`}>
                         {w.active ? pct(w.pUp) : '—'}
                       </td>
-                      <td className="px-2 py-1 text-center font-mono text-[#6B655A]">{w.active ? pct(w.pModel) : '—'}</td>
+                      <td className="px-1.5 py-0.5 text-center font-mono text-[#6B655A]">{w.active ? pct(w.pModel) : '—'}</td>
                       <td className={`px-2 py-1 text-center font-mono ${w.pNext >= 0.5 ? 'text-[#26a69a]' : 'text-[#ef5350]'}`}>
                         {w.active ? pct(w.pNext) : '—'}
                       </td>
                       <td
-                        className="px-2 py-1 text-center font-mono text-[#6B655A]"
+                        className="px-1.5 py-0.5 text-center font-mono text-[#6B655A]"
                         title="Brier of calibrated P(Up), windows scored (coin flip = 0.250)"
                       >
                         {bs === null ? '—' : `${bs.toFixed(3)} (${w.nWin})`}
