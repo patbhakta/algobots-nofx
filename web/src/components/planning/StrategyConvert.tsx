@@ -32,6 +32,8 @@ export function StrategyConvert() {
   const [error, setError] = useState('')
   const [result, setResult] = useState<ConvertResponse | null>(null)
   const [compiled, setCompiled] = useState<CompileResult | null>(null)
+  const [published, setPublished] = useState('')
+  let _draftId: string | null = null
 
   const convert = async () => {
     if (!source.trim()) return
@@ -87,6 +89,7 @@ export function StrategyConvert() {
         return
       }
       setCompiled(compd)
+      _draftId = cd.id
     } catch (e) {
       setError(String(e))
     } finally {
@@ -156,6 +159,36 @@ export function StrategyConvert() {
             </pre>
           </details>
         </div>
+      )}
+      {published && (
+        <div className="rounded-md border border-blue-800 bg-blue-950/40 px-3 py-2 text-xs text-blue-300">
+          {published}
+        </div>
+      )}
+      {compiled && (
+        <button
+          onClick={async () => {
+            try {
+              const r = await fetch('/api/ai/publish-strategy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  name: result?.draft.name,
+                  draft_id: _draftId,
+                  artifact_hash: compiled.artifact_hash,
+                  draft: result?.draft,
+                }),
+              })
+              const d = await r.json()
+              setPublished(d.published ? `Published to the Strategy tab (id ${String(d.id).slice(0, 8)}) — turn it on/off there.` : `Publish failed: ${JSON.stringify(d).slice(0, 120)}`)
+            } catch (e) {
+              setPublished(`Publish error: ${e}`)
+            }
+          }}
+          className="px-4 py-1.5 rounded-md bg-[#2962FF] hover:bg-[#448AFF] text-white text-sm font-semibold"
+        >
+          Publish to Strategy tab
+        </button>
       )}
       {compiled && (
         <div className="rounded-md border border-emerald-800 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-300 space-y-1">
