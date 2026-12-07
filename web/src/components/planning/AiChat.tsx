@@ -138,7 +138,7 @@ export function AiChat() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-64px)] w-full bg-neutral-100">
+    <div className="flex h-[calc(100vh-72px)] pt-[72px] w-full bg-neutral-100">
       {/* sidebar — Open-WebUI style dark */}
       <aside className="w-60 shrink-0 bg-neutral-900 text-neutral-200 flex flex-col">
         <div className="p-3">
@@ -180,7 +180,7 @@ export function AiChat() {
 
         <div className="flex-1 overflow-y-auto">
           <div className="max-w-3xl mx-auto px-6 py-6 space-y-6">
-            {active && active.messages.length === 0 && (
+            {(!active || active.messages.length === 0) && (
               <div className="pt-24 text-center">
                 <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-neutral-800 to-neutral-600 flex items-center justify-center text-white text-xl font-bold">
                   A
