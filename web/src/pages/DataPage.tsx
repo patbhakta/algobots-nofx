@@ -86,20 +86,26 @@ function registerPineEditorPanel() {
 
       const presets = document.createElement('div')
       presets.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;'
+      const presetLabel = document.createElement('div')
+      presetLabel.textContent = "Pat's strategies"
+      presetLabel.style.cssText = 'font-size:10px;font-weight:700;color:#8B6F1A;letter-spacing:0.04em;text-transform:uppercase;'
+      presetLabel.dataset.patPreset = '1'
+      wrap.appendChild(presetLabel)
       const mkPreset = (name, src, title) => {
         const b = document.createElement('button')
         b.textContent = name
         b.title = title
         b.style.cssText =
-          'padding:4px 10px;border-radius:6px;border:1px solid #D5CCBA;background:#EAE3D4;color:#1A1813;font-size:11px;font-weight:600;cursor:pointer;'
+          'padding:4px 10px;border-radius:6px;border:1px solid #C9A227;background:#F5EBD0;color:#1A1813;font-size:11px;font-weight:600;cursor:pointer;'
+        b.dataset.patPreset = '1'
         b.onclick = () => {
           ta.value = src
           run.click()
         }
         presets.appendChild(b)
       }
-      mkPreset('Prob PM (Kalshi/PM)', probpmSrc, 'Probability - Prediction Markets v6 (BTC 1m)')
-      mkPreset('NPC Strategy (VOO/QQQ)', npcSrc, 'Neural Probability Channel Strategy v6')
+      mkPreset('Pat · Prob PM (Kalshi/PM)', probpmSrc, 'Probability - Prediction Markets v6 (BTC 1m)')
+      mkPreset('Pat · NPC Strategy (VOO/QQQ)', npcSrc, 'Neural Probability Channel Strategy v6')
       wrap.appendChild(presets)
 
       const ta = document.createElement('textarea')
