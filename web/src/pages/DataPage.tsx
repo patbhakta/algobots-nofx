@@ -225,15 +225,15 @@ function registerBacktestPanel() {
           status.textContent = 'running backtest on ' + rows.length + ' bars…'
           let st: Record<string, unknown>
           if (engine === 'pinewasm') {
-            const { initSync, compileAndRun } = await import('@aiedge/pinewasm')
+            const pw = await import('@aiedge/pinewasm')
             if (!(window as unknown as { __pwReady?: boolean }).__pwReady) {
+              // the module is >8MB: Chrome only allows ASYNC instantiation on
+              // the main thread — use the glue's async init (default export)
               const wasmUrl = (await import('@aiedge/pinewasm/pinewasm_bg.wasm?url')).default
-              const bytes = await (await fetch(wasmUrl)).arrayBuffer()
-              // Chrome disallows SYNC compile of >8MB modules on the main thread
-              const module = await WebAssembly.compile(bytes)
-              initSync({ module })
+              await (pw.default as unknown as (u: string) => Promise<unknown>)(wasmUrl)
               ;(window as unknown as { __pwReady?: boolean }).__pwReady = true
             }
+            const { compileAndRun } = pw
             const t0 = performance.now()
             const res = compileAndRun(src, {
               open: rows.map((x: { open: number }) => x.open),
