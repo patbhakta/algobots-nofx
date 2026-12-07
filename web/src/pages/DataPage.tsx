@@ -255,25 +255,51 @@ function registerBacktestPanel() {
             if (!stOut) throw new Error('this is not a strategy() script')
             st = { ...stOut, _engineMs: performance.now() - t0 }
           }
-          const num = (v: unknown) => (typeof v === 'number' ? v : undefined)
-          const trades = (st.closedtrades as Array<Record<string, unknown>>) || []
-          const openT = (st.opentrades as Array<Record<string, unknown>>) || []
-          const wins = num(st.wintrades) ?? 0
-          const losses = num(st.losstrades) ?? 0
-          const even = num(st.eventrades) ?? 0
-          const net = num(st.netprofit) ?? num(st.netProfit)
-          const bh = num(st.buy_and_hold_per_gain)
+          const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+          // unified accessors: pinets is snake_case, PineWASM is camelCase
+          const g = (...keys: string[]) => {
+            for (const k of keys) {
+              const v = num(st[k])
+              if (v !== undefined) return v
+            }
+            return undefined
+          }
+          const trades = ((st.closedtrades ?? st.trades) as Array<Record<string, unknown>>) || []
+          const openT = ((st.opentrades ?? st.openTrades) as Array<Record<string, unknown>>) || []
+          const pnls = trades.map((t) => num(t.pnl ?? t.profit) ?? 0)
+          const wins = g('wintrades', 'winTrades') ?? pnls.filter((v: number) => v > 0).length
+          const losses = g('losstrades', 'lossTrades') ?? pnls.filter((v: number) => v < 0).length
+          const net = g('netprofit', 'netProfit')
+          const initial = g('initial_capital', 'initialCapital') ?? 0
+          const equityArr = st.equity as unknown
+          const eqV = Array.isArray(equityArr)
+            ? (() => {
+                let peak = -Infinity
+                let dd = 0
+                for (const e of equityArr as number[]) {
+                  if (typeof e === 'number' && Number.isFinite(e)) {
+                    peak = Math.max(peak, e)
+                    dd = Math.max(dd, peak - e)
+                  }
+                }
+                return { dd, last: (equityArr as number[])[(equityArr as number[]).length - 1] }
+              })()
+            : undefined
+          const bh =
+            rows.length && rows[0]
+              ? ((rows[rows.length - 1] as { close: number }).close / (rows[0] as { open: number }).open - 1) * 100
+              : undefined
           const srows: string[][] = [
             ['Symbol / bars', symbol + ' · ' + String(rows.length) + ' (' + Math.round(Number(st._engineMs)) + 'ms ' + engine + ')'],
             ['Net profit', (net === undefined ? '—' : '$' + net.toFixed(2)) + ' (buy&hold ' + (bh === undefined ? '—' : bh.toFixed(2) + '%') + ')'],
-            ['Gross profit / loss', '$' + (num(st.grossprofit) ?? 0).toFixed(2) + ' / $' + (num(st.grossloss) ?? 0).toFixed(2)],
+            ['Gross profit / loss', '$' + (g('grossprofit', 'grossProfit') ?? pnls.filter((v: number) => v > 0).reduce((a: number, b: number) => a + b, 0)).toFixed(2) + ' / $' + (g('grossloss', 'grossLoss') ?? Math.abs(pnls.filter((v: number) => v < 0).reduce((a: number, b: number) => a + b, 0))).toFixed(2)],
             ['Closed trades', String(trades.length) + ' (' + openT.length + ' open)'],
-            ['Wins / losses / even', wins + ' / ' + losses + ' / ' + even],
-            ['Win rate', trades.length ? (100 * wins / trades.length).toFixed(1) + '%' : '—'],
-            ['Max drawdown', '$' + (num(st.max_drawdown) ?? 0).toFixed(2) + ' (' + (num(st.max_drawdown_percent_value) ?? 0).toFixed(2) + '%)'],
-            ['Max runup', '$' + (num(st.max_runup) ?? 0).toFixed(2)],
-            ['Sharpe / Sortino', (num(st.sharpe_ratio) ?? 0).toFixed(2) + ' / ' + (num(st.sortino_ratio) ?? 0).toFixed(2)],
-            ['Final equity', '$' + (num(st.equity) ?? num(st.initial_capital) ?? 0).toFixed(2) + ' (start $' + (num(st.initial_capital) ?? 0).toFixed(0) + ')'],
+            ['Wins / losses', wins + ' / ' + losses],
+            ['Win rate', trades.length ? ((100 * wins) / trades.length).toFixed(1) + '%' : '—'],
+            ['Max drawdown', '$' + (g('max_drawdown', 'maxDrawdown') ?? (eqV ? eqV.dd : 0)).toFixed(2)],
+            ['Max runup', '$' + (g('max_runup', 'maxRunup') ?? 0).toFixed(2)],
+            ['Sharpe / Sortino', (g('sharpe_ratio', 'sharpe') ?? 0).toFixed(2) + ' / ' + (g('sortino_ratio', 'sortino') ?? 0).toFixed(2)],
+            ['Final equity', '$' + (eqV && Number.isFinite(eqV.last) ? eqV.last : (num(st.equity) ?? initial)).toFixed(2) + ' (start $' + initial.toFixed(0) + ')'],
           ]
           const tr = (cells: string[]) =>
             '<tr>' + cells.map((c, i) => '<td style="padding:3px 8px;border-top:1px solid #E7E0D2;' + (i ? 'text-align:right' : '') + '">' + c + '</td>').join('') + '</tr>'
@@ -284,13 +310,13 @@ function registerBacktestPanel() {
             html += '<div style="font-weight:700;margin:10px 0 2px">Trades (latest first)</div><table style="border-collapse:collapse;width:100%">'
             html += '<tr style="color:#6B655A">' + ['Side', 'Qty', 'Entry', 'Exit', 'P&L'].map((c, i) => '<th style="padding:3px 8px;text-align:' + (i ? 'right' : 'left') + ';font-weight:600">' + c + '</th>').join('') + '</tr>'
             for (const t of trades.slice(-40).reverse()) {
-              const sz = Number(t.size) || 0
-              const pnl = num(t.profit)
-              const exitP = num(t.exit_price)
+              const sz = Number(t.size ?? t.qty) || 0
+              const pnl = num(t.pnl ?? t.profit)
+              const exitP = num(t.exit_price ?? t.exitPrice)
               html += tr([
                 sz > 0 ? 'LONG' : 'SHORT',
                 String(Math.abs(sz)),
-                '$' + (num(t.entry_price) ?? 0).toFixed(2),
+                '$' + (num(t.entry_price ?? t.entryPrice) ?? 0).toFixed(2),
                 exitP === undefined ? '<span style="color:#FF9800">open</span>' : '$' + exitP.toFixed(2),
                 pnl === undefined ? '—' : '<span style="color:' + (pnl >= 0 ? '#26a69a' : '#ef5350') + '">' + (pnl >= 0 ? '+' : '') + pnl.toFixed(2) + '</span>',
               ])
