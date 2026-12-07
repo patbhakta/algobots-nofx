@@ -790,6 +790,101 @@ function CostLiquidationHeatmap({
   )
 }
 
+
+// Truthful strategy list: only engine-managed rows are "running".
+// Backtests are results, drafts are compiled-but-undeployed.
+interface TruthRow {
+  id: string
+  name: string
+  description?: string | null
+  kind?: string | null
+}
+
+function StrategyTruthList({
+  strategies,
+  selectedId,
+  onSelect,
+}: {
+  strategies: TruthRow[]
+  selectedId: string | null
+  onSelect: (s: TruthRow) => void
+}) {
+  const seen = new Set<string>()
+  const rows = strategies.filter((r) => {
+    const key = r.name.trim().toLowerCase()
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  const running = rows.filter((r) => (r.kind ?? '') === 'nofx-studio')
+  const backtests = rows.filter((r) => (r.kind ?? '') === 'studio-backtest')
+  const drafts = rows.filter(
+    (r) => ['studio-draft', 'condition_dsl', 'ai-draft', 'studio-artifact'].includes(r.kind ?? '') && !running.includes(r) && !backtests.includes(r)
+  )
+  const card = (strategy: TruthRow, badge: string, badgeCls: string) => (
+    <button
+      key={strategy.id}
+      type="button"
+      onClick={() => onSelect(strategy)}
+      className={`w-full rounded-lg border px-3 py-3 text-left transition ${
+        selectedId === strategy.id
+          ? 'border-nofx-gold bg-nofx-gold/10'
+          : 'border-[rgba(25,36,52,0.14)] bg-nofx-bg-lighter hover:border-[rgba(25,36,52,0.24)]'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="line-clamp-2 text-sm font-medium text-nofx-text">{strategy.name}</span>
+        <span className={`shrink-0 rounded-sm px-1.5 py-0.5 text-[10px] ${badgeCls}`}>{badge}</span>
+      </div>
+      {strategy.description ? (
+        <div className="mt-1 line-clamp-2 text-xs text-nofx-text-muted">{strategy.description}</div>
+      ) : null}
+    </button>
+  )
+  return (
+    <div className="space-y-4">
+      <div>
+        <div className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wide text-nofx-success">
+          Running in Nautilus ({running.length})
+        </div>
+        <div className="space-y-2">
+          {running.length === 0 ? (
+            <div className="px-2 text-xs text-nofx-text-muted">Nothing deployed right now.</div>
+          ) : (
+            running.map((r) => card(r, 'Live', 'bg-nofx-success/15 text-nofx-success'))
+          )}
+        </div>
+      </div>
+      <div>
+        <div className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wide text-nofx-text-muted">
+          Compiled drafts ({drafts.length})
+        </div>
+        <div className="space-y-2">
+          {drafts.length === 0 ? (
+            <div className="px-2 text-xs text-nofx-text-muted">No drafts. Convert one on the AI tab.</div>
+          ) : (
+            drafts.map((r) => card(r, 'Draft', 'bg-nofx-text-muted/15 text-nofx-text-muted'))
+          )}
+        </div>
+        <div className="mt-1 px-2 text-[10px] text-nofx-text-muted">
+          Drafts compile on the engine but are not yet wired to the deployment pipeline.
+        </div>
+      </div>
+      <div>
+        <div className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wide text-nofx-text-muted">
+          Backtest results ({backtests.length})
+        </div>
+        <div className="space-y-2">
+          {backtests.map((r) => card(r, 'Backtest', 'bg-amber-500/15 text-amber-600'))}
+        </div>
+        <div className="mt-1 px-2 text-[10px] text-nofx-text-muted">
+          Historical results only — not tradeable. Convert the idea on the AI tab to deploy it.
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function StrategyStudioPage() {
   const { token: shellToken } = useAuth()
   // ALG-3480: control-plane token = algobots-api JWT when present
@@ -1266,7 +1361,16 @@ export function StrategyStudioPage() {
           <div className="mb-2 px-2 text-xs font-medium uppercase tracking-wide text-nofx-text-muted">
             {text(language, 'My strategies', 'My strategies')}
           </div>
-          <div className="space-y-2">
+          <StrategyTruthList
+            strategies={strategies}
+            selectedId={selectedStrategy?.id ?? null}
+            onSelect={(strategy) => {
+              setSelectedStrategy(strategy)
+              setEditingConfig(simplifyConfig(strategy.config))
+              setHasChanges(false)
+            }}
+          />
+          <div className="hidden space-y-2">
             {strategies.map((strategy) => (
               <button
                 key={strategy.id}
