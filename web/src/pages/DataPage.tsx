@@ -229,7 +229,9 @@ function registerBacktestPanel() {
             if (!(window as unknown as { __pwReady?: boolean }).__pwReady) {
               const wasmUrl = (await import('@aiedge/pinewasm/pinewasm_bg.wasm?url')).default
               const bytes = await (await fetch(wasmUrl)).arrayBuffer()
-              initSync({ module: bytes })
+              // Chrome disallows SYNC compile of >8MB modules on the main thread
+              const module = await WebAssembly.compile(bytes)
+              initSync({ module })
               ;(window as unknown as { __pwReady?: boolean }).__pwReady = true
             }
             const t0 = performance.now()
