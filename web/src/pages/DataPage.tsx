@@ -280,14 +280,19 @@ export function DataPage() {
       providers: { algobots: () => algobotsProvider },
     })
     wsRef.current = ws
-    // auto-mount the PatB probability study once the chart is ready
-    ws.ready?.().then?.(() => {
+    ;(window as unknown as { __vela?: unknown }).__vela = ws
+    // auto-mount the PatB probability study (persist:true usually restores it;
+    // add only when no instance is showing to avoid duplicates)
+    window.setTimeout(() => {
       try {
-        ws.chart?.addNativeIndicator?.('algobots.probpm')
+        const mounted = (document.body.innerText || '').includes('Prob PM (Prediction Markets)')
+        if (!mounted) {
+          ws.chart?.addNativeIndicator?.('algobots.probpm')
+        }
       } catch {
         /* menu still lists it */
       }
-    })
+    }, 2500)
     return () => {
       try {
         ws.destroy?.()
