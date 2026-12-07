@@ -138,13 +138,13 @@ export function AiChat() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-72px)] w-full bg-neutral-100">
+    <div className="flex h-[calc(100vh-72px)] w-full bg-[#F1ECE2]">
       {/* sidebar — Open-WebUI style dark */}
-      <aside className="w-60 shrink-0 bg-neutral-900 text-neutral-200 flex flex-col">
+      <aside className="w-60 shrink-0 bg-[#EAE3D4] text-[#1A1813] border-r border-[#D5CCBA] flex flex-col">
         <div className="p-3">
           <button
             onClick={newChat}
-            className="w-full flex items-center gap-2 px-3 py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 transition text-sm font-medium"
+            className="w-full flex items-center gap-2 px-3 py-2.5 rounded-xl bg-[#1A1813] text-[#F1ECE2] hover:bg-[#3A3428] transition text-sm font-medium"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M12 5v14M5 12h14" />
@@ -152,20 +152,20 @@ export function AiChat() {
             New chat
           </button>
         </div>
-        <div className="px-4 pb-1 text-[10px] uppercase tracking-widest text-neutral-500">Conversations</div>
+        <div className="px-4 pb-1 text-[10px] uppercase tracking-widest text-[#6B655A]">Conversations</div>
         <div className="flex-1 overflow-y-auto px-2 space-y-0.5">
           {chats.map((c) => (
-            <div key={c.id} className={`group flex items-center rounded-lg ${c.id === activeId ? 'bg-neutral-800' : 'hover:bg-neutral-800/60'}`}>
-              <button onClick={() => setActiveId(c.id)} className="flex-1 text-left px-3 py-2 truncate text-[13px] text-neutral-300">
+            <div key={c.id} className={`group flex items-center rounded-lg ${c.id === activeId ? 'bg-[#D5CCBA]' : 'hover:bg-[#E0D8C6]'}`}>
+              <button onClick={() => setActiveId(c.id)} className="flex-1 text-left px-3 py-2 truncate text-[13px] text-[#1A1813]">
                 {c.title}
               </button>
-              <button onClick={() => del(c.id)} className="opacity-0 group-hover:opacity-100 pr-2 text-neutral-500 hover:text-red-400 text-xs">
+              <button onClick={() => del(c.id)} className="opacity-0 group-hover:opacity-100 pr-2 text-[#6B655A] hover:text-red-500 text-xs">
                 ✕
               </button>
             </div>
           ))}
         </div>
-        <div className="p-3 border-t border-neutral-800 flex items-center gap-2 text-[11px] text-neutral-500">
+        <div className="p-3 border-t border-[#D5CCBA] flex items-center gap-2 text-[11px] text-[#6B655A]">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
           glm-5 · 9Router
         </div>
@@ -175,18 +175,18 @@ export function AiChat() {
       <div className="flex-1 flex flex-col min-w-0 bg-white">
         <div className="h-12 border-b border-neutral-200 flex items-center px-6 gap-3">
           <span className="text-sm font-semibold text-neutral-800">{active?.title ?? 'New chat'}</span>
-          <span className="px-2 py-0.5 rounded-full bg-neutral-100 border border-neutral-200 text-[10px] text-neutral-500 font-medium">glm-5</span>
+          <span className="px-2 py-0.5 rounded-full bg-[#F1ECE2] border border-[#D5CCBA] text-[10px] text-[#6B655A] font-medium">glm-5</span>
         </div>
 
         <div className="flex-1 overflow-y-auto">
           <div className="max-w-3xl mx-auto px-6 py-6 space-y-6">
             {(!active || active.messages.length === 0) && (
               <div className="pt-24 text-center">
-                <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-neutral-800 to-neutral-600 flex items-center justify-center text-white text-xl font-bold">
+                <div className="w-14 h-14 mx-auto rounded-2xl bg-[#D5CCBA] flex items-center justify-center text-[#1A1813] text-xl font-bold">
                   A
                 </div>
-                <h2 className="mt-4 text-xl font-semibold text-neutral-800">How can I help?</h2>
-                <p className="text-sm text-neutral-500 mt-1">Markets, strategy logic, Pine snippets — on our own model lane.</p>
+                <h2 className="mt-4 text-xl font-semibold text-[#1A1813]">How can I help?</h2>
+                <p className="text-sm text-[#6B655A] mt-1">Markets, strategy logic, Pine snippets — on our own model lane.</p>
                 <div className="mt-6 grid grid-cols-2 gap-2 max-w-lg mx-auto">
                   {SUGGESTIONS.map((s) => (
                     <button
@@ -203,11 +203,11 @@ export function AiChat() {
             {active?.messages.map((m, i) => (
               <div key={i} className={`flex gap-3 ${m.role === 'user' ? 'justify-end' : ''}`}>
                 {m.role === 'assistant' && (
-                  <div className="w-8 h-8 shrink-0 rounded-lg bg-gradient-to-br from-neutral-800 to-neutral-600 flex items-center justify-center text-white text-xs font-bold">
+                  <div className="w-8 h-8 shrink-0 rounded-lg bg-[#D5CCBA] flex items-center justify-center text-[#1A1813] text-xs font-bold">
                     A
                   </div>
                 )}
-                <div className={`max-w-[78%] group ${m.role === 'user' ? 'bg-neutral-900 text-white rounded-2xl rounded-br-md px-4 py-2.5 text-[14px] whitespace-pre-wrap' : 'text-[14px] text-neutral-800'}`}>
+                <div className={`max-w-[78%] group ${m.role === 'user' ? 'bg-[#E7E0D2] text-[#1A1813] border border-[#D5CCBA] rounded-2xl rounded-br-md px-4 py-2.5 text-[14px] whitespace-pre-wrap' : 'text-[14px] text-[#1A1813]'}`}>
                   {m.role === 'assistant' ? (
                     <div className="space-y-1">
                       {renderMd(m.content)}
@@ -230,7 +230,7 @@ export function AiChat() {
             ))}
             {busy && (
               <div className="flex gap-3">
-                <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-neutral-800 to-neutral-600 flex items-center justify-center text-white text-xs font-bold">A</div>
+                <div className="w-8 h-8 rounded-lg bg-[#D5CCBA] flex items-center justify-center text-[#1A1813] text-xs font-bold">A</div>
                 <div className="flex gap-1 items-center h-8">
                   {[0, 1, 2].map((d) => (
                     <span key={d} className="w-1.5 h-1.5 rounded-full bg-neutral-400 animate-bounce" style={{ animationDelay: `${d * 150}ms` }} />
@@ -263,7 +263,7 @@ export function AiChat() {
               <button
                 onClick={() => send()}
                 disabled={busy || !input.trim()}
-                className="w-9 h-9 shrink-0 rounded-xl bg-neutral-900 hover:bg-neutral-700 disabled:opacity-30 text-white flex items-center justify-center transition"
+                className="w-9 h-9 shrink-0 rounded-xl bg-[#1A1813] hover:bg-[#3A3428] disabled:opacity-30 text-[#F1ECE2] flex items-center justify-center transition"
                 title="Send"
               >
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
