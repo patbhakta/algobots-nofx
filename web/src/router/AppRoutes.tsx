@@ -541,6 +541,10 @@ export function AppRoutes() {
             )
           }
         />
+        <Route
+          path="/leaderboard"
+          element={isAuthenticated ? <Navigate to={ROUTES.competition} replace /> : <Navigate to={ROUTES.login} replace />}
+        />
         <Route path="*" element={<Navigate to={ROUTES.home} replace />} />
       </Routes>
     </>

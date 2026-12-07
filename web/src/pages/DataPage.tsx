@@ -370,6 +370,7 @@ export function DataPage() {
     const series = candleRef.current
     const chart = chartRef.current
     if (!series || !chart || bars.length === 0) return
+    const cleanups: (() => void)[] = []
     try {
       series.setData(candles)
       if (volRef.current) {
@@ -437,6 +438,39 @@ export function DataPage() {
         chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 180), to: n + 6 })
       } catch {
         chart.timeScale().fitContent()
+
+      // keep ladder labels glued to their price levels on resize/pan/zoom
+      const recomputeLabels = () => {
+        try {
+          if (!probOn || !ladder.length) {
+            setLabels([])
+            return
+          }
+          const out: Label[] = []
+          const h = containerRef.current?.clientHeight ?? 0
+          for (const { K, p } of ladder) {
+            const y = series.priceToCoordinate(K)
+            if (y !== null && y > 10 && y < h - 130) {
+              out.push({ y, text: `\u2265 ${K.toFixed(0)}  ${(p * 100).toFixed(1)}%`, color: p >= 0.5 ? '#26a69a' : '#ef5350' })
+            }
+          }
+          setLabels(out)
+        } catch {
+          /* ignore */
+        }
+      }
+      const ro = new ResizeObserver(recomputeLabels)
+      if (containerRef.current) ro.observe(containerRef.current)
+      const unsub = chart.timeScale().subscribeVisibleLogicalRangeChange(recomputeLabels)
+      recomputeLabels()
+      cleanups.push(() => {
+        ro.disconnect()
+        try {
+          chart.timeScale().unsubscribeVisibleLogicalRangeChange(recomputeLabels)
+        } catch {
+          /* chart gone */
+        }
+      })
       }
       // ladder labels at their price coordinates
       if (probOn && ladder.length) {
@@ -454,6 +488,15 @@ export function DataPage() {
       }
     } catch (err) {
       ;(window as unknown as { __chartErr?: unknown }).__chartErr = err
+    }
+    return () => {
+      for (const fn of cleanups) {
+        try {
+          fn()
+        } catch {
+          /* best-effort */
+        }
+      }
     }
   }, [candles, bars, windows, ladder, probOn, interval])
 
