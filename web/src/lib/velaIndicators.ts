@@ -60,7 +60,9 @@ export function registerAlgoBotsIndicators() {
         if (!ctx) return
         const bars = ctx.bars()
         if (bars.length < 2) {
-          ctx.emit({ series: [], priceLines: [] })
+          // the FIRST emit decides which series exist — never emit an empty
+          // set; stay 'loading' until real bars arrive via onBars
+          ctx.setStatus?.('loading')
           return
         }
         const barSec = Math.max(1, (bars[1].time - bars[0].time) / 1000)
