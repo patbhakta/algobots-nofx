@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VelaWorkspace } from '@luxalgo/vela/workspace'
 import { registerAlgoBotsIndicators } from '../lib/velaIndicators'
+import { PineWorkerEngine } from '@luxalgo/vela-pinets'
 import type { DataProvider, OHLCV, SymbolDescriptor } from '@luxalgo/vela'
 
 // AlgoBots Charts tab — Vela™ by LuxAlgo renders the chart (candles, drawings,
@@ -265,6 +266,13 @@ export function DataPage() {
   const [bars, setBars] = useState<Kline[]>([])
   const [probOn, setProbOn] = useState(true)
   const [mkt, setMkt] = useState<Record<string, string>>({})
+  const [pineOpen, setPineOpen] = useState(false)
+  const [pineSrc, setPineSrc] = useState(
+    `//@version=6
+indicator("My study", overlay=true)
+plot(ta.ema(close, 20), "EMA 20", color=color.orange)`
+  )
+  const [pineMsg, setPineMsg] = useState('')
 
   // Vela workspace owns the chart lifecycle
   useEffect(() => {
@@ -278,6 +286,7 @@ export function DataPage() {
       theme: 'light',
       persist: true,
       providers: { algobots: () => algobotsProvider },
+      engines: { pine: () => new PineWorkerEngine() },
     })
     wsRef.current = ws
     ;(window as unknown as { __vela?: unknown }).__vela = ws
@@ -337,8 +346,64 @@ export function DataPage() {
 
   return (
     <div className="relative h-[calc(100vh-64px)] w-full bg-[#F1ECE2]">
+      {/* Pine editor drawer — write/edit code that runs on this chart */}
+      {pineOpen && (
+        <div className="absolute top-14 left-2 z-30 w-[420px] bg-white/95 border border-[#D5CCBA] rounded-lg shadow p-3">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-semibold text-[#1A1813]">Pine editor — runs on this chart</span>
+            <button onClick={() => setPineOpen(false)} className="text-xs text-[#6B655A] hover:text-[#1A1813]">
+              ×
+            </button>
+          </div>
+          <textarea
+            value={pineSrc}
+            onChange={(e) => setPineSrc(e.target.value)}
+            spellCheck={false}
+            rows={10}
+            className="w-full px-2 py-1.5 rounded border border-[#D5CCBA] bg-white font-mono text-[11px] text-[#1A1813]"
+          />
+          <div className="flex items-center gap-2 mt-2">
+            <button
+              onClick={async () => {
+                setPineMsg('running…')
+                try {
+                  const chart = wsRef.current?.chart
+                  if (!chart) {
+                    setPineMsg('chart not ready')
+                    return
+                  }
+                  const result = await chart.runScript(pineSrc)
+                  if (result && result.ok) {
+                    chart.addIndicator(pineSrc)
+                    setPineMsg('✓ added to chart')
+                  } else {
+                    setPineMsg(String(result?.error || 'script failed').slice(0, 200))
+                  }
+                } catch (e) {
+                  setPineMsg(String(e).slice(0, 200))
+                }
+              }}
+              className="px-3 py-1.5 rounded-lg bg-[#1A1813] text-[#F1ECE2] text-xs font-semibold hover:bg-[#3A3428]"
+            >
+              Run on chart
+            </button>
+            <span className="text-[10px] text-[#6B655A] truncate">{pineMsg}</span>
+          </div>
+        </div>
+      )}
+
       {/* Vela chart — full area */}
       <div id="vela-chart" ref={velaRef} className="absolute inset-0" />
+
+      <button
+        onClick={() => setPineOpen((v) => !v)}
+        className={`absolute top-2 left-[110px] z-20 px-2.5 py-1.5 rounded-lg text-xs font-semibold shadow ${
+          pineOpen ? 'bg-[#1A1813] text-[#F1ECE2]' : 'bg-white/90 text-[#6B655A] border border-[#D5CCBA]'
+        }`}
+        title="Write or paste Pine Script — it runs on this chart"
+      >
+        {'}< / > Pine'}
+      </button>
 
       {/* Prob PM toggle */}
       <button
