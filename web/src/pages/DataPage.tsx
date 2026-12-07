@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react'
 import { VelaWorkspace } from '@luxalgo/vela/workspace'
 import { registerSidePanel } from '@luxalgo/vela'
 import { PineWorkerEngine } from '@luxalgo/vela-pinets'
+import probpmSrc from '../pine/ProbPM_v6.pine?raw'
+import npcSrc from '../pine/NPC_Strategy_v6.pine?raw'
 import type { DataProvider, OHLCV, SymbolDescriptor } from '@luxalgo/vela'
 
 // AlgoBots Charts tab — Vela™ by LuxAlgo renders the chart; bars come from
@@ -81,6 +83,24 @@ function registerPineEditorPanel() {
       label.textContent = 'Write or paste Pine Script — it runs live on this chart.'
       label.style.cssText = 'font-size:11px;color:#6B655A;'
       wrap.appendChild(label)
+
+      const presets = document.createElement('div')
+      presets.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;'
+      const mkPreset = (name, src, title) => {
+        const b = document.createElement('button')
+        b.textContent = name
+        b.title = title
+        b.style.cssText =
+          'padding:4px 10px;border-radius:6px;border:1px solid #D5CCBA;background:#EAE3D4;color:#1A1813;font-size:11px;font-weight:600;cursor:pointer;'
+        b.onclick = () => {
+          ta.value = src
+          run.click()
+        }
+        presets.appendChild(b)
+      }
+      mkPreset('Prob PM (Kalshi/PM)', probpmSrc, 'Probability - Prediction Markets v6 (BTC 1m)')
+      mkPreset('NPC Strategy (VOO/QQQ)', npcSrc, 'Neural Probability Channel Strategy v6')
+      wrap.appendChild(presets)
 
       const ta = document.createElement('textarea')
       ta.value = PINE_STARTER

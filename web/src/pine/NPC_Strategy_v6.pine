@@ -1,0 +1,359 @@
+//@version=6
+//@patbhakta
+// Strategy: Neural Probability Channel (v6 strategy conversion)
+//
+// Entries (mean reversion, same as the original indicator):
+//   Long  : close crosses OVER the Lower Outer band
+//   Short : close crosses UNDER the Upper Outer band
+// Exits (all stacked entries close together):
+//   Long  : price crosses the Upper Inner band
+//   Short : price crosses the Lower Inner band
+//
+// REALISTIC FILLS
+//   TradingView fills a market order at the OPEN of the next chart bar. On a 1h chart
+//   that is up to an hour after the signal. To fill ~1 minute after the signal:
+//     1. Put the strategy on a 1-minute chart.
+//     2. Set "Signal Timeframe" to the timeframe you want the signals from (e.g. 1h).
+//   The channel and signals are then calculated on 1h bars (non-repainting), the signal
+//   appears on the first 1m bar after the 1h bar closes, and the order fills at the next
+//   1m open. Exits react to the 1m price crossing the 1h inner band.
+//
+// STACKING (pyramiding)
+//   Every new signal in the same direction adds another position (up to "Max Stacked
+//   Entries"). One exit signal closes all of them at the same time.
+
+strategy("Neural Probability Channel Strategy", shorttitle="NPC Strat", overlay=true,
+     max_bars_back=5000, max_labels_count=500,
+     initial_capital=10000, default_qty_type=strategy.percent_of_equity, default_qty_value=10,
+     commission_type=strategy.commission.percent, commission_value=0.04, slippage=1,
+     pyramiding=20, calc_on_every_tick=false, process_orders_on_close=false)
+
+// -------------------------------------------------------------------------
+// INPUT SETTINGS
+// -------------------------------------------------------------------------
+group_ml = "Machine Learning Core"
+src     = input.source(hlc3, "Source Data", tooltip="HLC3 reduces noise compared to Close.", group=group_ml)
+length  = input.int(24, "Lookback Window", minval=3, maxval=400, tooltip="Number of past bars used for kernel regression.", group=group_ml)
+h_param = input.float(8.0, "Smoothness (Bandwidth)", minval=0.1, tooltip="Controls the smoothness of the curve. Higher values = smoother.", group=group_ml)
+r_param = input.float(2.0, "Regression Alpha", minval=0.1, tooltip="Weight distribution control. Lower values focus on local price action.", group=group_ml)
+
+group_stats = "Channel Width (Volatility)"
+mult_inner = input.float(1.5, "Inner Channel Multiplier", minval=0.1, step=0.1, group=group_stats)
+mult_outer = input.float(2.5, "Outer Channel Multiplier", minval=0.1, step=0.1, group=group_stats)
+
+group_trade = "Trading"
+sig_tf_in = input.timeframe("", "Signal Timeframe", group=group_trade,
+     tooltip="Timeframe the channel and entry signals are calculated on. Leave blank to use the chart.\nFor fills ~1 minute after a signal: run the strategy on a 1m chart and set this to e.g. 1h.")
+trade_dir = input.string("Both", "Trade Direction", options=["Both", "Long Only", "Short Only"], group=group_trade)
+max_stack = input.int(5, "Max Stacked Entries", minval=1, maxval=20, group=group_trade,
+     tooltip="How many entries can stack in the same direction before an exit. 1 = no stacking.\nEach entry uses the order size from the Properties tab (default 10% of equity).")
+exit_mode = input.string("Close crosses band", "Exit Trigger", options=["Close crosses band", "Touch band (limit order)"],
+     tooltip="Close crosses band: exit at the next chart bar's open after a chart bar CLOSES across the inner band.\nTouch band: a resting limit order at the inner band fills intrabar as soon as price touches it.", group=group_trade)
+use_sl    = input.bool(false, "Use ATR Stop Loss", inline="sl", group=group_trade)
+sl_mult   = input.float(2.0, "ATR x", minval=0.1, step=0.1, inline="sl", group=group_trade)
+
+group_mtf = "Multi-Timeframe Probability"
+use_mtf      = input.bool(false, "Filter entries with MTF probability", group=group_mtf,
+     tooltip="Long entries need combined P(Long) >= threshold. Short entries need combined P(Short) >= threshold.")
+show_table   = input.bool(true, "Show probability table", group=group_mtf)
+mtf_thresh   = input.float(0.60, "Probability Threshold", minval=0.5, maxval=0.99, step=0.01, group=group_mtf)
+tf_mode      = input.string("Auto (relative to signal TF)", "Timeframe Selection", options=["Auto (relative to signal TF)", "Manual"], group=group_mtf,
+     tooltip="Auto picks the next higher timeframes above the SIGNAL timeframe from the ladder 1m, 5m, 15m, 1h, 2h, 4h, 12h, 1D, 1W, 1M.\nExample: 1m signals -> 1m / 5m / 15m / 1h. 1h signals -> 1h / 2h / 4h / 12h (+1D with 4 higher TFs).")
+htf_count    = input.int(3, "Number of Higher Timeframes", minval=0, maxval=4, group=group_mtf)
+incl_base    = input.bool(true, "Include signal timeframe", inline="w0", group=group_mtf)
+w0           = input.float(1.0, "Weight", minval=0.0, step=0.25, inline="w0", group=group_mtf)
+tf1_manual   = input.timeframe("5",   "HTF 1", inline="t1", group=group_mtf)
+w1           = input.float(1.0, "Weight", minval=0.0, step=0.25, inline="t1", group=group_mtf)
+tf2_manual   = input.timeframe("15",  "HTF 2", inline="t2", group=group_mtf)
+w2           = input.float(1.0, "Weight", minval=0.0, step=0.25, inline="t2", group=group_mtf)
+tf3_manual   = input.timeframe("60",  "HTF 3", inline="t3", group=group_mtf)
+w3           = input.float(1.0, "Weight", minval=0.0, step=0.25, inline="t3", group=group_mtf)
+tf4_manual   = input.timeframe("240", "HTF 4", inline="t4", group=group_mtf)
+w4           = input.float(1.0, "Weight", minval=0.0, step=0.25, inline="t4", group=group_mtf)
+
+group_vis = "Visuals"
+col_up        = input.color(color.new(#089981, 0), "Bullish Color", group=group_vis)
+col_dn        = input.color(color.new(#F23645, 0), "Bearish Color", group=group_vis)
+show_baseline = input.bool(false, "Show Neural Baseline", group=group_vis)
+show_fill     = input.bool(false, "Fill Inner Channel", group=group_vis)
+
+// -------------------------------------------------------------------------
+// MATHEMATICAL KERNEL ENGINE
+// -------------------------------------------------------------------------
+
+// Rational Quadratic Kernel weight for a bar `dist` bars in the past.
+get_weight(int dist, float _h, float _r) =>
+    float d = math.pow(dist, 2)
+    math.pow(1 + d / (2 * _r * math.pow(_h, 2)), -_r)
+
+// Returns [baseline, volatility]. Self-contained so it can run inside request.security().
+f_channel(float _src, int _len, float _h, float _r) =>
+    float num = 0.0
+    float den = 0.0
+    for i = 0 to _len - 1
+        float w = get_weight(i, _h, _r)
+        num += _src[i] * w
+        den += w
+    float yh = num / den
+
+    // Mean absolute deviation of price from the kernel baseline
+    float err = 0.0
+    for i = 0 to _len - 1
+        err += math.abs(_src[i] - yh)
+    float mean_dev = err / _len
+
+    // Hybrid volatility: average of mean deviation and ATR for stability
+    float vol = (mean_dev + ta.atr(_len)) / 2
+    [yh, vol]
+
+// Heuristic probability that price reverts UP toward the baseline: P(up) = Phi(-z),
+// z = distance from baseline in volatility units, Phi ~ logistic approximation.
+// This is a position-in-channel score, not a calibrated forecast.
+f_pup(float _close, float _yh, float _vol) =>
+    _vol > 0 ? 1.0 / (1.0 + math.exp(1.702 * (_close - _yh) / _vol)) : 0.5
+
+// Everything the strategy needs from the signal timeframe, computed on that timeframe.
+f_pack() =>
+    [yh, vol] = f_channel(src, length, h_param, r_param)
+    float lo_out = yh - vol * mult_outer
+    float up_out = yh + vol * mult_outer
+    bool  l_sig  = ta.crossover(close, lo_out)
+    bool  s_sig  = ta.crossunder(close, up_out)
+    [yh, vol, l_sig, s_sig, f_pup(close, yh, vol)]
+
+// Same values from the last CONFIRMED bar (used with lookahead_on => no repainting).
+f_pack_confirmed() =>
+    [yh, vol, l_sig, s_sig, pu] = f_pack()
+    [yh[1], vol[1], l_sig[1], s_sig[1], pu[1]]
+
+f_prob_up_confirmed() =>
+    [yh, vol] = f_channel(src, length, h_param, r_param)
+    float p = f_pup(close, yh, vol)
+    p[1]
+
+// -------------------------------------------------------------------------
+// SIGNAL TIMEFRAME
+// -------------------------------------------------------------------------
+int    chart_secs = timeframe.in_seconds()
+bool   sig_is_htf = sig_tf_in != "" and timeframe.in_seconds(sig_tf_in) > chart_secs
+string sig_tf     = sig_is_htf ? sig_tf_in : timeframe.period
+int    sig_secs   = timeframe.in_seconds(sig_tf)
+
+// Chart-timeframe values (used when no higher signal timeframe is set)
+[c_yh, c_vol, c_long, c_short, c_pu] = f_pack()
+// Signal-timeframe values from its last closed bar (always requested; used only if sig_is_htf)
+[h_yh, h_vol, h_long, h_short, h_pu] = request.security(syminfo.tickerid, sig_is_htf ? sig_tf : timeframe.period,
+     f_pack_confirmed(), lookahead=barmerge.lookahead_on)
+
+// First chart bar after a signal-TF bar closes (so each HTF signal fires once)
+bool new_sig_bar = sig_is_htf ? timeframe.change(sig_tf) : true
+
+float y_hat      = sig_is_htf ? h_yh  : c_yh
+float volatility = sig_is_htf ? h_vol : c_vol
+float p0         = sig_is_htf ? h_pu  : c_pu
+bool  long_sig   = sig_is_htf ? (h_long  and new_sig_bar) : c_long
+bool  short_sig  = sig_is_htf ? (h_short and new_sig_bar) : c_short
+
+upper_inner = y_hat + volatility * mult_inner
+lower_inner = y_hat - volatility * mult_inner
+upper_outer = y_hat + volatility * mult_outer
+lower_outer = y_hat - volatility * mult_outer
+
+bool  is_uptrend  = y_hat > y_hat[1]
+color trend_color = is_uptrend ? col_up : col_dn
+color fill_color  = is_uptrend ? color.new(col_up, 90) : color.new(col_dn, 90)
+
+plot(y_hat, "Neural Baseline", color=trend_color, linewidth=2, display=show_baseline ? display.all : display.none)
+p1 = plot(upper_inner, "Upper Inner", color=color.new(col_up, 70))
+p2 = plot(lower_inner, "Lower Inner", color=color.new(col_dn, 70))
+fill(p1, p2, show_fill ? fill_color : na, "Inner Fill")
+plot(upper_outer, "Upper Outer", color=col_up, linewidth=1)
+plot(lower_outer, "Lower Outer", color=col_dn, linewidth=1)
+
+// -------------------------------------------------------------------------
+// MULTI-TIMEFRAME PROBABILITY (relative to the signal timeframe)
+// -------------------------------------------------------------------------
+// Timeframe ladder: 1m, 5m, 15m, 1h, 2h, 4h, 12h, 1D, 1W, 1M
+f_ladder_tf(int r) =>
+    r == 0 ? "1" : r == 1 ? "5" : r == 2 ? "15" : r == 3 ? "60" : r == 4 ? "120" :
+     r == 5 ? "240" : r == 6 ? "720" : r == 7 ? "1D" : r == 8 ? "1W" : r == 9 ? "1M" : ""
+
+// First ladder rank strictly ABOVE the given timeframe
+f_first_rank_above(int secs) =>
+    secs < timeframe.in_seconds("1")   ? 0 :
+     secs < timeframe.in_seconds("5")   ? 1 :
+     secs < timeframe.in_seconds("15")  ? 2 :
+     secs < timeframe.in_seconds("60")  ? 3 :
+     secs < timeframe.in_seconds("120") ? 4 :
+     secs < timeframe.in_seconds("240") ? 5 :
+     secs < timeframe.in_seconds("720") ? 6 :
+     secs < timeframe.in_seconds("1D")  ? 7 :
+     secs < timeframe.in_seconds("1W")  ? 8 :
+     secs < timeframe.in_seconds("1M")  ? 9 : 10
+
+bool auto_tf   = tf_mode == "Auto (relative to signal TF)"
+int  base_rank = f_first_rank_above(sig_secs)
+
+string tf1 = auto_tf ? f_ladder_tf(base_rank)     : tf1_manual
+string tf2 = auto_tf ? f_ladder_tf(base_rank + 1) : tf2_manual
+string tf3 = auto_tf ? f_ladder_tf(base_rank + 2) : tf3_manual
+string tf4 = auto_tf ? f_ladder_tf(base_rank + 3) : tf4_manual
+
+// A slot is used only if it is within the requested count AND higher than the signal TF.
+f_slot_on(string tf, int slot) =>
+    slot <= htf_count and tf != "" and timeframe.in_seconds(tf) > sig_secs
+
+bool on1 = f_slot_on(tf1, 1)
+bool on2 = f_slot_on(tf2, 2)
+bool on3 = f_slot_on(tf3, 3)
+bool on4 = f_slot_on(tf4, 4)
+
+string rq1 = on1 ? tf1 : timeframe.period
+string rq2 = on2 ? tf2 : timeframe.period
+string rq3 = on3 ? tf3 : timeframe.period
+string rq4 = on4 ? tf4 : timeframe.period
+
+// HTFs use their last confirmed bar => no repainting.
+float ph1 = request.security(syminfo.tickerid, rq1, f_prob_up_confirmed(), lookahead=barmerge.lookahead_on)
+float ph2 = request.security(syminfo.tickerid, rq2, f_prob_up_confirmed(), lookahead=barmerge.lookahead_on)
+float ph3 = request.security(syminfo.tickerid, rq3, f_prob_up_confirmed(), lookahead=barmerge.lookahead_on)
+float ph4 = request.security(syminfo.tickerid, rq4, f_prob_up_confirmed(), lookahead=barmerge.lookahead_on)
+
+// Combine as a weighted average of log-odds
+f_logit(float p) =>
+    float q = math.max(0.001, math.min(0.999, p))
+    math.log(q / (1 - q))
+
+float sum_l = 0.0
+float sum_w = 0.0
+if incl_base and not na(p0) and w0 > 0
+    sum_l += w0 * f_logit(p0)
+    sum_w += w0
+if on1 and not na(ph1) and w1 > 0
+    sum_l += w1 * f_logit(ph1)
+    sum_w += w1
+if on2 and not na(ph2) and w2 > 0
+    sum_l += w2 * f_logit(ph2)
+    sum_w += w2
+if on3 and not na(ph3) and w3 > 0
+    sum_l += w3 * f_logit(ph3)
+    sum_w += w3
+if on4 and not na(ph4) and w4 > 0
+    sum_l += w4 * f_logit(ph4)
+    sum_w += w4
+
+float p_long  = sum_w > 0 ? 1.0 / (1.0 + math.exp(-sum_l / sum_w)) : na
+float p_short = na(p_long) ? na : 1.0 - p_long
+
+plot(p_long,  "P(Long) combined",  display=display.data_window)
+plot(p_short, "P(Short) combined", display=display.data_window)
+
+// -------------------------------------------------------------------------
+// SIGNALS
+// -------------------------------------------------------------------------
+bool long_ok  = not use_mtf or (not na(p_long)  and p_long  >= mtf_thresh)
+bool short_ok = not use_mtf or (not na(p_short) and p_short >= mtf_thresh)
+
+bool allow_long  = trade_dir != "Short Only"
+bool allow_short = trade_dir != "Long Only"
+
+// Stacking limit: count open trades in the same direction
+int  open_longs  = strategy.position_size > 0 ? strategy.opentrades : 0
+int  open_shorts = strategy.position_size < 0 ? strategy.opentrades : 0
+
+bool long_cond  = long_sig  and long_ok  and allow_long  and open_longs  < max_stack
+bool short_cond = short_sig and short_ok and allow_short and open_shorts < max_stack
+
+// Exit conditions: chart close crossing the (signal-TF) inner band
+bool long_exit_cross  = ta.crossover(close, upper_inner)
+bool short_exit_cross = ta.crossunder(close, lower_inner)
+
+// Trend reversal (crossing the baseline) - kept for alerts
+bool trend_bull = ta.crossover(close, y_hat)
+bool trend_bear = ta.crossunder(close, y_hat)
+
+plotshape(long_cond,  "Long",  shape.labelup,   location.belowbar, color=#018208, text="Long",  textcolor=color.white, size=size.small)
+plotshape(short_cond, "Short", shape.labeldown, location.abovebar, color=#d12208, text="Short", textcolor=color.white, size=size.small)
+
+// -------------------------------------------------------------------------
+// ORDERS
+// -------------------------------------------------------------------------
+float atr_sl = ta.atr(length)
+
+// Exits first. strategy.close("Long") closes EVERY stacked "Long" entry at once.
+bool did_exit_long  = false
+bool did_exit_short = false
+if exit_mode == "Close crosses band"
+    if strategy.position_size > 0 and long_exit_cross
+        strategy.close("Long", comment="Exit Long")
+        did_exit_long := true
+    if strategy.position_size < 0 and short_exit_cross
+        strategy.close("Short", comment="Exit Short")
+        did_exit_short := true
+
+// Limit / stop exits apply to every stacked entry with that id.
+if strategy.position_size > 0
+    float tp = exit_mode == "Touch band (limit order)" ? upper_inner : na
+    float sl = use_sl ? strategy.position_avg_price - atr_sl * sl_mult : na
+    if not na(tp) or not na(sl)
+        strategy.exit("Long X", from_entry="Long", limit=tp, stop=sl, comment_profit="Exit Long", comment_loss="Long SL")
+
+if strategy.position_size < 0
+    float tp = exit_mode == "Touch band (limit order)" ? lower_inner : na
+    float sl = use_sl ? strategy.position_avg_price + atr_sl * sl_mult : na
+    if not na(tp) or not na(sl)
+        strategy.exit("Short X", from_entry="Short", limit=tp, stop=sl, comment_profit="Exit Short", comment_loss="Short SL")
+
+// Entries. Same direction => adds a stacked position. Opposite direction => reverses.
+if long_cond and not did_exit_long
+    strategy.entry("Long", strategy.long)
+if short_cond and not did_exit_short
+    strategy.entry("Short", strategy.short)
+
+// -------------------------------------------------------------------------
+// PROBABILITY TABLE
+// -------------------------------------------------------------------------
+f_tf_label(string tf) =>
+    int s = timeframe.in_seconds(tf)
+    s >= 86400 ? tf : s >= 3600 and s % 3600 == 0 ? str.tostring(int(s / 3600)) + "h" : s >= 60 ? str.tostring(int(s / 60)) + "m" : str.tostring(s) + "s"
+
+f_cell_color(float p) =>
+    na(p) ? color.gray : p >= mtf_thresh ? col_up : p <= 1 - mtf_thresh ? col_dn : color.new(color.gray, 20)
+
+var table prob_tbl = table.new(position.top_right, 3, 8, border_width=1)
+
+f_row(int row, string name, float p, bool active) =>
+    table.cell(prob_tbl, 0, row, name, text_color=color.white, bgcolor=color.new(color.black, 30), text_size=size.small)
+    table.cell(prob_tbl, 1, row, active and not na(p) ? str.tostring(p * 100, "#.0") + "%" : "-", text_color=color.white, bgcolor=active ? f_cell_color(p) : color.new(color.gray, 60), text_size=size.small)
+    table.cell(prob_tbl, 2, row, active and not na(p) ? str.tostring((1 - p) * 100, "#.0") + "%" : "-", text_color=color.white, bgcolor=active ? f_cell_color(na(p) ? na : 1 - p) : color.new(color.gray, 60), text_size=size.small)
+
+if show_table and barstate.islast
+    table.cell(prob_tbl, 0, 0, "TF",       text_color=color.white, bgcolor=color.black, text_size=size.small)
+    table.cell(prob_tbl, 1, 0, "P(Long)",  text_color=color.white, bgcolor=color.black, text_size=size.small)
+    table.cell(prob_tbl, 2, 0, "P(Short)", text_color=color.white, bgcolor=color.black, text_size=size.small)
+    f_row(1, f_tf_label(sig_tf) + " (signal)", p0, incl_base)
+    f_row(2, on1 ? f_tf_label(tf1) : "HTF 1", ph1, on1)
+    f_row(3, on2 ? f_tf_label(tf2) : "HTF 2", ph2, on2)
+    f_row(4, on3 ? f_tf_label(tf3) : "HTF 3", ph3, on3)
+    f_row(5, on4 ? f_tf_label(tf4) : "HTF 4", ph4, on4)
+    f_row(6, use_mtf ? "Combined (filter ON)" : "Combined", p_long, true)
+    string pos_txt = strategy.position_size > 0 ? str.tostring(strategy.opentrades) + " Long open" : strategy.position_size < 0 ? str.tostring(strategy.opentrades) + " Short open" : "Flat"
+    table.cell(prob_tbl, 0, 7, "Position", text_color=color.white, bgcolor=color.new(color.black, 30), text_size=size.small)
+    table.cell(prob_tbl, 1, 7, pos_txt, text_color=color.white, bgcolor=color.new(color.black, 30), text_size=size.small)
+    table.cell(prob_tbl, 2, 7, "", bgcolor=color.new(color.black, 30))
+
+// -------------------------------------------------------------------------
+// ALERTS (strategies use alert(); alertcondition() is indicator-only)
+// -------------------------------------------------------------------------
+if long_cond
+    alert("NPC: Long entry - price reversed from Lower Outer band.", alert.freq_once_per_bar_close)
+if short_cond
+    alert("NPC: Short entry - price reversed from Upper Outer band.", alert.freq_once_per_bar_close)
+if strategy.position_size > 0 and long_exit_cross
+    alert("NPC: Long exit - price crossed Upper Inner band (closing all longs).", alert.freq_once_per_bar_close)
+if strategy.position_size < 0 and short_exit_cross
+    alert("NPC: Short exit - price crossed Lower Inner band (closing all shorts).", alert.freq_once_per_bar_close)
+if trend_bull
+    alert("NPC: Trend change bullish - price crossed above Neural Baseline.", alert.freq_once_per_bar_close)
+if trend_bear
+    alert("NPC: Trend change bearish - price crossed below Neural Baseline.", alert.freq_once_per_bar_close)
