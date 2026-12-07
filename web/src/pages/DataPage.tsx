@@ -226,9 +226,12 @@ function registerBacktestPanel() {
           let st: Record<string, unknown>
           if (engine === 'pinewasm') {
             const { initSync, compileAndRun } = await import('@aiedge/pinewasm')
-            const wasmUrl = (await import('@aiedge/pinewasm/pinewasm_bg.wasm?url')).default
-            const mod = await WebAssembly.instantiateStreaming(fetch(wasmUrl))
-            initSync({ module: mod.module })
+            if (!(window as unknown as { __pwReady?: boolean }).__pwReady) {
+              const wasmUrl = (await import('@aiedge/pinewasm/pinewasm_bg.wasm?url')).default
+              const bytes = await (await fetch(wasmUrl)).arrayBuffer()
+              initSync({ module: bytes })
+              ;(window as unknown as { __pwReady?: boolean }).__pwReady = true
+            }
             const t0 = performance.now()
             const res = compileAndRun(src, {
               open: rows.map((x: { open: number }) => x.open),
