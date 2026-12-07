@@ -126,106 +126,137 @@ function registerPineEditorPanel() {
   })
 }
 
-// ---- Backtest panel: reads strategy state from any strategy() Pine script ----
+// ---- Backtest panel: runs the Pine engine DIRECTLY on deep warehouse bars ----
+// (the chart's live-stream execution lane does not replay the broker; a static
+// full-history run does — pinets trades correctly, verified in isolation)
 function registerBacktestPanel() {
   registerSidePanel({
     id: 'algobots.backtest',
     title: 'Backtest',
     icon: 'chart',
-    width: 380,
+    width: 400,
     resizable: true,
     minWidth: 300,
-    maxWidth: 640,
+    maxWidth: 720,
+    maximizable: true,
     placement: 'chart',
-    mount(ctx, body) {
+    mount(_ctx, body) {
       body.style.cssText = 'padding:0;'
       const root = document.createElement('div')
-      root.style.cssText = 'height:100%;overflow:auto;font-size:11px;color:#1A1813;'
+      root.style.cssText = 'height:100%;overflow:auto;font-size:11px;color:#1A1813;display:flex;flex-direction:column;'
       body.appendChild(root)
 
-      const render = async () => {
-        let html = ''
-        try {
-          const chart = ctx.chart
-          const handles = chart.indicators()
-          const strategies = []
-          for (const h of handles) {
-            const info = h as { nativeType?: string; title: string; context?: (s?: string[]) => Promise<Record<string, unknown> | null> }
-            if (info.nativeType) continue
-            const snap = await info.context?.(['strategy', 'trades'])
-            if (snap && snap.strategy) strategies.push({ h, snap })
-          }
-          const posText = (st: { position: number; openPnl: number; avgPrice?: number }) => {
-            if (!st.position) return 'flat'
-            const side = st.position > 0 ? 'LONG' : 'SHORT'
-            const px = st.avgPrice === undefined ? '—' : '$' + st.avgPrice.toFixed(2)
-            return side + ' ' + Math.abs(st.position) + ' @ ' + px + ' (open P&L ' + fmtUsd(st.openPnl) + ')'
-          }
-          if (strategies.length === 0) {
-            html = `<div style="padding:14px;color:#6B655A;line-height:1.5">
-              <b style="color:#1A1813">No strategy on this chart yet.</b><br><br>
-              Paste a <code style="background:#EAE3D4;padding:1px 4px;border-radius:3px">strategy()</code>
-              script into the Pine editor and run it — its backtest shows up here:
-              equity, net profit, drawdown and every trade.
-            </div>`
-          } else {
-            for (const { snap } of strategies) {
-              const st = snap.strategy as {
-                position: number; equity: number; openPnl: number; netProfit?: number;
-                netProfitPct?: number; buyHoldPct?: number; maxDrawdown?: number; maxRunup?: number
-              }
-              const trades = (snap.trades as Array<{
-                side: string; qty: number; open: boolean; pnl?: number;
-                entry: { id: string; time: number; price: number };
-                exit?: { id: string; time: number; price: number }
-              }>) || []
-              const closed = trades.filter((t) => !t.open)
-              const wins = closed.filter((t) => (t.pnl ?? 0) > 0).length
-              const winRate = closed.length ? (100 * wins / closed.length).toFixed(1) : '—'
-              const fmt = (v: number | undefined, suf = '') =>
-                v === undefined ? '—' : v >= 0 ? '+' + v.toFixed(2) + suf : v.toFixed(2) + suf
-              const fmtUsd = (v: number | undefined) => (v === undefined ? '—' : '$' + v.toFixed(2))
-              const row = (cells: string[]) => `<tr>${cells.map((c, i) => `<td style="padding:3px 8px;border-top:1px solid #E7E0D2;${i ? 'text-align:right' : ''}">${c}</td>`).join('')}</tr>`
-              const tradeRows = trades.slice(-40).reverse().map((t) =>
-                row([
-                  t.side === 'long' ? 'LONG' : 'SHORT',
-                  String(t.qty),
-                  '$' + t.entry.price.toFixed(2),
-                  t.exit ? '$' + t.exit.price.toFixed(2) : '<span style="color:#FF9800">open</span>',
-                  t.open ? '<span style="color:#FF9800">—</span>' : `<span style="color:${(t.pnl ?? 0) >= 0 ? '#26a69a' : '#ef5350'}">${fmtUsd(t.pnl)}</span>`,
-                ])
-              ).join('')
-              html += `
-              <div style="padding:12px 14px;border-bottom:1px solid #E7E0D2">
-                <div style="font-weight:700;margin-bottom:8px">Strategy backtest</div>
-                <table style="border-collapse:collapse;width:100%">
-                  ${row(['Net profit', `<b style="color:${(st.netProfit ?? 0) >= 0 ? '#26a69a' : '#ef5350'}">${fmtUsd(st.netProfit)} (${fmt(st.netProfitPct, '%')})</b>`])}
-                  ${row(['Buy &amp; hold', fmt(st.buyHoldPct, '%')])}
-                  ${row(['Equity', fmtUsd(st.equity)])}
-                  ${row(['Max drawdown', fmtUsd(st.maxDrawdown)])}
-                  ${row(['Open position', posText(st)])}
-                  ${row(['Trades (closed / total)', `${closed.length} / ${trades.length}`])}
-                  ${row(['Win rate', winRate + '%'])}
-                </table>
-                <div style="font-weight:700;margin:10px 0 2px">Trades (latest first)</div>
-                <table style="border-collapse:collapse;width:100%">
-                  <tr style="color:#6B655A">${['Side', 'Qty', 'Entry', 'Exit', 'P&L'].map((c, i) => `<th style="padding:3px 8px;text-align:${i ? 'right' : 'left'};font-weight:600">${c}</th>`).join('')}</tr>
-                  ${tradeRows || row(['<span style="color:#6B655A">no trades yet</span>', '', '', '', ''])}
-                </table>
-              </div>`
-            }
-          }
-        } catch (e) {
-          html = `<div style="padding:14px;color:#ef5350">${String(e).slice(0, 160)}</div>`
-        }
-        root.innerHTML = html
+      const head = document.createElement('div')
+      head.style.cssText = 'padding:10px 12px 6px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid #E7E0D2;'
+      const hint = document.createElement('div')
+      hint.textContent = 'Backtest a strategy() script on the deep BTC 1m warehouse history.'
+      hint.style.cssText = 'font-size:11px;color:#6B655A;'
+      const ta = document.createElement('textarea')
+      ta.spellcheck = false
+      ta.rows = 8
+      ta.style.cssText =
+        'border:1px solid #D5CCBA;border-radius:6px;padding:8px;font-family:ui-monospace,monospace;font-size:11px;color:#1A1813;background:#fff;outline:none;resize:vertical;'
+      ta.placeholder = 'Paste your strategy() script here…'
+      const row = document.createElement('div')
+      row.style.cssText = 'display:flex;align-items:center;gap:8px;'
+      const daysSel = document.createElement('select')
+      for (const d of [1, 7, 14, 30]) {
+        const o = document.createElement('option')
+        o.value = String(d)
+        o.textContent = d + ' day' + (d > 1 ? 's' : '') + ' of 1m bars'
+        daysSel.appendChild(o)
       }
-      render()
-      const timer = window.setInterval(render, 2000)
-      return {
-        destroy() {
-          window.clearInterval(timer)
-        },
+      daysSel.value = '30'
+      daysSel.style.cssText = 'border:1px solid #D5CCBA;border-radius:6px;padding:5px 6px;font-size:11px;background:#fff;'
+      const run = document.createElement('button')
+      run.textContent = 'Run backtest'
+      run.style.cssText =
+        'padding:6px 14px;border-radius:8px;border:none;background:#1A1813;color:#F1ECE2;font-weight:600;font-size:12px;cursor:pointer;'
+      const status = document.createElement('span')
+      status.style.cssText = 'font-size:11px;color:#6B655A;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'
+      row.appendChild(run)
+      row.appendChild(daysSel)
+      row.appendChild(status)
+      head.appendChild(hint)
+      head.appendChild(ta)
+      head.appendChild(row)
+      root.appendChild(head)
+
+      const out = document.createElement('div')
+      out.style.cssText = 'padding:12px;overflow:auto;'
+      root.appendChild(out)
+
+      run.onclick = async () => {
+        const src = ta.value.trim()
+        if (!src) {
+          status.textContent = 'paste a strategy script first'
+          return
+        }
+        status.textContent = 'loading engine + bars…'
+        status.style.color = '#6B655A'
+        out.innerHTML = ''
+        try {
+          const [{ PineTS }, days] = await Promise.all([import('pinets'), Promise.resolve(Number(daysSel.value))])
+          const limit = Math.min(days * 1440, 43200)
+          status.textContent = 'fetching ' + limit + ' bars…'
+          const r = await fetch('/api/klines?symbol=BTC&interval=1m&limit=' + limit)
+          const rows = await r.json()
+          if (!Array.isArray(rows) || rows.length < 10) throw new Error('no bars from the warehouse')
+          rows.sort((a: { openTime: number }, b: { openTime: number }) => a.openTime - b.openTime)
+          status.textContent = 'running backtest on ' + rows.length + ' bars…'
+          const pine = new PineTS(rows, 'BTC', '1', rows.length)
+          const ctx = await pine.run(src)
+          const st = (ctx as { strategy?: Record<string, unknown> }).strategy
+          if (!st) throw new Error('this is not a strategy() script')
+          const num = (v: unknown) => (typeof v === 'number' ? v : undefined)
+          const trades = (st.closedtrades as Array<Record<string, unknown>>) || []
+          const openT = (st.opentrades as Array<Record<string, unknown>>) || []
+          const wins = num(st.wintrades) ?? 0
+          const losses = num(st.losstrades) ?? 0
+          const even = num(st.eventrades) ?? 0
+          const net = num(st.netprofit)
+          const bh = num(st.buy_and_hold_per_gain)
+          const srows: string[][] = [
+            ['Bars tested', String(rows.length)],
+            ['Net profit', (net === undefined ? '—' : '$' + net.toFixed(2)) + ' (buy&hold ' + (bh === undefined ? '—' : bh.toFixed(2) + '%') + ')'],
+            ['Gross profit / loss', '$' + (num(st.grossprofit) ?? 0).toFixed(2) + ' / $' + (num(st.grossloss) ?? 0).toFixed(2)],
+            ['Closed trades', String(trades.length) + ' (' + openT.length + ' open)'],
+            ['Wins / losses / even', wins + ' / ' + losses + ' / ' + even],
+            ['Win rate', trades.length ? (100 * wins / trades.length).toFixed(1) + '%' : '—'],
+            ['Max drawdown', '$' + (num(st.max_drawdown) ?? 0).toFixed(2) + ' (' + (num(st.max_drawdown_percent_value) ?? 0).toFixed(2) + '%)'],
+            ['Max runup', '$' + (num(st.max_runup) ?? 0).toFixed(2)],
+            ['Sharpe / Sortino', (num(st.sharpe_ratio) ?? 0).toFixed(2) + ' / ' + (num(st.sortino_ratio) ?? 0).toFixed(2)],
+            ['Final equity', '$' + (num(st.equity) ?? num(st.initial_capital) ?? 0).toFixed(2) + ' (start $' + (num(st.initial_capital) ?? 0).toFixed(0) + ')'],
+          ]
+          const tr = (cells: string[]) =>
+            '<tr>' + cells.map((c, i) => '<td style="padding:3px 8px;border-top:1px solid #E7E0D2;' + (i ? 'text-align:right' : '') + '">' + c + '</td>').join('') + '</tr>'
+          let html = '<table style="border-collapse:collapse;width:100%">'
+          for (const r2 of srows) html += tr(r2)
+          html += '</table>'
+          if (trades.length) {
+            html += '<div style="font-weight:700;margin:10px 0 2px">Trades (latest first)</div><table style="border-collapse:collapse;width:100%">'
+            html += '<tr style="color:#6B655A">' + ['Side', 'Qty', 'Entry', 'Exit', 'P&L'].map((c, i) => '<th style="padding:3px 8px;text-align:' + (i ? 'right' : 'left') + ';font-weight:600">' + c + '</th>').join('') + '</tr>'
+            for (const t of trades.slice(-40).reverse()) {
+              const sz = Number(t.size) || 0
+              const pnl = num(t.profit)
+              const exitP = num(t.exit_price)
+              html += tr([
+                sz > 0 ? 'LONG' : 'SHORT',
+                String(Math.abs(sz)),
+                '$' + (num(t.entry_price) ?? 0).toFixed(2),
+                exitP === undefined ? '<span style="color:#FF9800">open</span>' : '$' + exitP.toFixed(2),
+                pnl === undefined ? '—' : '<span style="color:' + (pnl >= 0 ? '#26a69a' : '#ef5350') + '">' + (pnl >= 0 ? '+' : '') + pnl.toFixed(2) + '</span>',
+              ])
+            }
+            html += '</table>'
+          }
+          out.innerHTML = html
+          status.textContent = '✓ backtest complete'
+          status.style.color = '#26a69a'
+        } catch (e) {
+          status.textContent = String((e as Error).message || e).slice(0, 160)
+          status.style.color = '#ef5350'
+        }
       }
     },
   })
