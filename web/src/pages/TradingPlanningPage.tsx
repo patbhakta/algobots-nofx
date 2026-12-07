@@ -23,6 +23,7 @@ import {
 import { formatRequestError } from '../lib/requestErrors'
 import { preservePlanningPlans } from '../lib/planningPresentation'
 import { PlanningDataPanel } from '../components/planning/PlanningDataPanel'
+import { StrategyConvert } from '../components/planning/StrategyConvert'
 import { FrontierMarkets } from '../components/planning/FrontierMarkets'
 import { ExecutionSchedule } from '../components/planning/ExecutionSchedule'
 import {
@@ -994,9 +995,10 @@ export function TradingPlanningPage() {
   )
   return (
     <div className="planning-page">
+      <StrategyConvert />
       <div className="planning-heading">
         <div>
-          <h1>Frontier</h1>
+          <h1>AI</h1>
           <p>Your market. Your next move.</p>
         </div>
         <nav className="frontier-workflow" aria-label="How Frontier works">
