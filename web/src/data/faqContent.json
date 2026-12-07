@@ -142,11 +142,11 @@
         },
         {
           "id": "frontier-ai",
-          "question": "What is the Frontier AI-trader lane?",
+          "question": "What is the AI-trader lane?",
           "blocks": [
             {
               "type": "p",
-              "text": "The Frontier lane is an AI-powered trading system that uses large language models to interpret market signals, assess trade setups, and make sizing decisions. It runs the same risk controls as manual strategies but delegates the pattern-recognition and timing decisions to frontier AI models."
+              "text": "The AI lane is an AI-powered trading system that uses large language models to interpret market signals, assess trade setups, and make sizing decisions. It runs the same risk controls as manual strategies but delegates the pattern-recognition and timing decisions to frontier AI models."
             },
             {
               "type": "list",
