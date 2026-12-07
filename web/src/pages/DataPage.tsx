@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { VelaWorkspace } from '@luxalgo/vela/workspace'
+import { registerAlgoBotsIndicators } from '../lib/velaIndicators'
 import type { DataProvider, OHLCV, SymbolDescriptor } from '@luxalgo/vela'
 
 // AlgoBots Charts tab — Vela™ by LuxAlgo renders the chart (candles, drawings,
@@ -268,6 +269,7 @@ export function DataPage() {
   // Vela workspace owns the chart lifecycle
   useEffect(() => {
     if (!velaRef.current || wsRef.current) return
+    registerAlgoBotsIndicators()
     const ws = new VelaWorkspace('#vela-chart', {
       layout: false,
       symbol: 'BTC',
@@ -278,6 +280,14 @@ export function DataPage() {
       providers: { algobots: () => algobotsProvider },
     })
     wsRef.current = ws
+    // auto-mount the PatB probability study once the chart is ready
+    ws.ready?.().then?.(() => {
+      try {
+        ws.chart?.addNativeIndicator?.('algobots.probpm')
+      } catch {
+        /* menu still lists it */
+      }
+    })
     return () => {
       try {
         ws.destroy?.()
