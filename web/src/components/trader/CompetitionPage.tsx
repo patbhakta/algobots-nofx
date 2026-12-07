@@ -26,15 +26,21 @@ export function CompetitionPage() {
     }
   )
 
+  const [clickNote, setClickNote] = useState<string | null>(null)
+
   const handleTraderClick = async (traderId: string) => {
+    setClickNote(null)
     try {
       const traderConfig = await api.getPublicTraderConfig(traderId)
       setSelectedTrader(traderConfig)
       setIsModalOpen(true)
     } catch (error) {
       console.error('Failed to fetch trader config:', error)
-      // For logged-out users we do not show detailed config; this is expected behavior
-      // The competition page is mainly for viewing the leaderboard and basic info
+      // Detailed config exists only for live traders; backtest entries have none.
+      setClickNote(
+        'No detailed config for this entry — backtests show summary stats only.'
+      )
+      setTimeout(() => setClickNote(null), 4000)
     }
   }
 
@@ -215,6 +221,14 @@ export function CompetitionPage() {
                 {t('live', language)}
               </div>
             </div>
+            {clickNote && (
+              <div
+                className="mb-3 text-xs px-3 py-2 rounded-sm bg-nofx-bg border border-nofx-gold/30 text-nofx-text-muted"
+                data-testid="trader-click-note"
+              >
+                {clickNote}
+              </div>
+            )}
             <div className="space-y-2">
               {sortedTraders.map((trader, index) => {
                 const isLeader = index === 0
