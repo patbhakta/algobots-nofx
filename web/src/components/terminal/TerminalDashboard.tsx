@@ -452,9 +452,9 @@ export function TerminalDashboard({
               v: fullStats != null ? fmtUsd(fullStats.total_pnl, true) : '—',
               c: fullStats != null && fullStats.total_pnl >= 0 ? 'var(--tm-up)' : 'var(--tm-dn)',
             },
-            { l: 'Profit factor', v: fullStats != null ? fullStats.profit_factor.toFixed(2) : '—', c: 'var(--tm-ink)' },
+            { l: 'Profit factor', v: fullStats != null && Number.isFinite(fullStats.profit_factor) ? fullStats.profit_factor.toFixed(2) : '—', c: 'var(--tm-ink)' },
             // max_drawdown_pct is already a percent (18.5 = -18.5%)
-            { l: 'Max drawdown', v: fullStats != null ? `-${fullStats.max_drawdown_pct.toFixed(1)}%` : '—', c: 'var(--tm-dn)' },
+            { l: 'Max drawdown', v: fullStats != null && Number.isFinite(fullStats.max_drawdown_pct) ? `-${fullStats.max_drawdown_pct.toFixed(1)}%` : '—', c: 'var(--tm-dn)' },
           ].map((m, i) => (
             <div key={m.l} style={{ padding: '12px 14px', borderRight: i < 4 ? cellBorder : 'none' }}>
               <div className="tm-sc">{m.l}</div>
@@ -729,7 +729,7 @@ export function TerminalDashboard({
               <div key={s.symbol} style={{ marginBottom: 7 }}>
                 <div className="tm-mono" style={{ display: 'flex', fontSize: 11, marginBottom: 2 }}>
                   <span style={{ fontWeight: 500 }}>{baseLabel(s.symbol)}</span>
-                  <span className="tm-sc" style={{ marginLeft: 8 }}>{s.total_trades} trades · {s.win_rate.toFixed(0)}% win</span>
+                  <span className="tm-sc" style={{ marginLeft: 8 }}>{s.total_trades} trades · {Number.isFinite(s.win_rate) ? s.win_rate.toFixed(0) : '—'}% win</span>
                   <span className={s.total_pnl >= 0 ? 'tm-up' : 'tm-dn'} style={{ marginLeft: 'auto' }}>{fmtUsd(s.total_pnl, true)}</span>
                 </div>
                 <div style={{ height: 4, background: 'var(--tm-hair)' }}>

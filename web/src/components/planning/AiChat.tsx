@@ -6,6 +6,15 @@ interface Msg {
   content: string
 }
 
+// crypto.randomUUID() is only available in secure contexts (https/localhost);
+// the app is served over plain http on the tailnet, so provide a fallback.
+function newId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)
+}
+
 const STORE_KEY = 'algobots_ai_chats_v1'
 
 interface Chat {
@@ -83,7 +92,11 @@ export function AiChat() {
   const active = chats.find((c) => c.id === activeId)
 
   useEffect(() => {
-    localStorage.setItem(STORE_KEY, JSON.stringify(chats.slice(0, 30)))
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(chats.slice(0, 30)))
+    } catch {
+      // storage full or unavailable — keep the session in memory
+    }
   }, [chats])
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -97,7 +110,7 @@ export function AiChat() {
   }, [input])
 
   const newChat = () => {
-    const c: Chat = { id: crypto.randomUUID(), title: 'New chat', messages: [] }
+    const c: Chat = { id: newId(), title: 'New chat', messages: [] }
     setChats((p) => [c, ...p])
     setActiveId(c.id)
     taRef.current?.focus()
@@ -108,7 +121,7 @@ export function AiChat() {
     if (!text || busy) return
     let chat = active
     if (!chat) {
-      chat = { id: crypto.randomUUID(), title: 'New chat', messages: [] }
+      chat = { id: newId(), title: 'New chat', messages: [] }
       setChats((p) => [chat as Chat, ...p])
       setActiveId(chat.id)
     }
@@ -123,8 +136,11 @@ export function AiChat() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messages: history.slice(-20).map((m) => ({ role: m.role, content: m.content })) }),
       })
-      const d = await r.json()
-      setChats((p) => p.map((c) => (c.id === chatId ? { ...c, messages: [...c.messages, { role: 'assistant', content: d.content || d.detail || '(no reply)' }] } : c)))
+      let d: any = null
+      try { d = await r.json() } catch { /* non-JSON error body */ }
+      const detail = d && d.detail ? (typeof d.detail === 'string' ? d.detail : JSON.stringify(d.detail)) : ''
+      const reply = (d && (d.content || detail)) || (r.ok ? '(no reply)' : `Request failed (${r.status})`)
+      setChats((p) => p.map((c) => (c.id === chatId ? { ...c, messages: [...c.messages, { role: 'assistant', content: reply }] } : c)))
     } catch (e) {
       setChats((p) => p.map((c) => (c.id === chatId ? { ...c, messages: [...c.messages, { role: 'assistant', content: `Network error: ${e}` }] } : c)))
     } finally {

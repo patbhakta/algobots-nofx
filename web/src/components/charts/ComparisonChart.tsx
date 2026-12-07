@@ -48,10 +48,8 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
   const { data: allTraderHistories, isLoading } = useSWR(
     traders.length > 0 ? `equity-histories-${tradersKey}-${selectedHours}` : null,
     async () => {
-      console.log('Fetching equity history with hours:', selectedHours)
       const traderIds = traders.map((trader) => trader.trader_id)
       const batchData = await api.getEquityHistoryBatch(traderIds, selectedHours)
-      console.log('Received data points:', Object.values(batchData.histories || {}).map((h: any) => h?.length))
       return traders.map((trader) => {
         const history = batchData.histories?.[trader.trader_id] || []
 
@@ -65,7 +63,7 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
           })
         }
 
-        return history
+        return { traderId: trader.trader_id, data: history }
       })
     },
     {
@@ -80,8 +78,16 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
     if (!allTraderHistories) {
       return traders.map(() => ({ data: undefined }))
     }
-    return allTraderHistories.map((data) => ({ data }))
-  }, [allTraderHistories, traders.length])
+    // The leaderboard re-sorts every 15s; histories were fetched in the order at
+    // fetch time. Re-align by trader_id so lines are never attributed to the
+    // wrong trader after a rank swap.
+    return traders.map((t) => {
+      const h = (allTraderHistories as { traderId: string; data: any }[]).find(
+        (x) => x.traderId === t.trader_id
+      )
+      return { data: h?.data }
+    })
+  }, [allTraderHistories, traders])
 
   const combinedData = useMemo(() => {
     const allLoaded = traderHistories.every((h) => h.data)
@@ -104,7 +110,9 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
     }
 
     traderHistories.forEach((history, index) => {
-      const trader = traders[index]
+      // histories are returned in the same order as `traders` was at fetch time,
+      // but the leaderboard re-sorts every 15s — map by id, never by position.
+      const trader = traders.find((t) => t.trader_id === history.traderId) || traders[index]
       if (!history.data) return
 
       history.data.forEach((point: any) => {

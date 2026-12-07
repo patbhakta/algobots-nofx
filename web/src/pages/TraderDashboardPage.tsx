@@ -728,8 +728,8 @@ export function TraderDashboardPage({
                                                             <span
                                                                 className={`font-bold ${pos.unrealized_pnl >= 0 ? 'text-nofx-success' : 'text-nofx-danger'}`}
                                                             >
-                                                                {pos.unrealized_pnl >= 0 ? '+' : ''}
-                                                                {pos.unrealized_pnl.toFixed(2)}
+                                                                {(pos.unrealized_pnl ?? 0) >= 0 ? '+' : ''}
+                                                                {(pos.unrealized_pnl ?? 0).toFixed(2)}
                                                             </span>
                                                         </td>
                                                         <td className="px-1 py-3 font-mono whitespace-nowrap text-right text-nofx-text-muted hidden md:table-cell">{formatPrice(pos.liquidation_price)}</td>
@@ -934,7 +934,7 @@ function StatCard({
                                 className={`text-sm mono font-bold flex items-center gap-1 ${positive ? 'text-nofx-green' : 'text-nofx-red'}`}
                             >
                                 <span>{positive ? '▲' : '▼'}</span>
-                                <span>{positive ? '+' : ''}{change.toFixed(2)}%</span>
+                                <span>{positive ? '+' : ''}{(change ?? 0).toFixed(2)}%</span>
                             </div>
                         </div>
                     )}

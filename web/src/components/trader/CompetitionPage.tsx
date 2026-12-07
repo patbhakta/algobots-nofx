@@ -288,8 +288,8 @@ export function CompetitionPage() {
                             className="text-xs mono font-semibold"
                             style={{ color: traderColor }}
                           >
-                            {trader.ai_model.toUpperCase()} +{' '}
-                            {trader.exchange.toUpperCase()}
+                            {(trader.ai_model || '?').toUpperCase()} +{' '}
+                            {(trader.exchange || '?').toUpperCase()}
                           </div>
                         </div>
                       </div>
