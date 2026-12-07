@@ -328,7 +328,7 @@ export function DataPage() {
       {/* Prob PM toggle */}
       <button
         onClick={() => setProbOn((v) => !v)}
-        className={`absolute top-2 left-2 z-20 px-2.5 py-1.5 rounded-lg text-xs font-semibold shadow ${
+        className={`absolute top-14 left-2 z-20 px-2.5 py-1.5 rounded-lg text-xs font-semibold shadow ${
           probOn ? 'bg-[#7E57C2] text-white' : 'bg-white/90 text-[#6B655A] border border-[#D5CCBA]'
         }`}
       >
@@ -337,8 +337,8 @@ export function DataPage() {
 
       {/* probability panel (Pine showTbl) */}
       {probOn && windows.length > 0 && (
-        <div className="absolute top-2 right-2 z-20 bg-white/95 border border-[#D5CCBA] rounded-lg shadow text-[10px] leading-tight">
-          <table className="border-collapse table-fixed">
+        <div className="absolute top-14 right-2 z-20 bg-white/95 border border-[#D5CCBA] rounded-lg shadow text-[10px] leading-tight">
+          <table className="border-collapse">
             <thead>
               <tr className="text-[#6B655A]">
                 <th className="px-1.5 py-0.5 text-left font-semibold">BTC 1m</th>
