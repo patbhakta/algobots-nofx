@@ -27,9 +27,13 @@ interface Kline {
 //   * Volatility: EWMA of 1-bar log returns, scaled to per-minute sigma.
 //   * Base: z = ln(price/ref) / (sigma*sqrt(minutes left)), P = Phi(z).
 //   * Calibration: per z-bucket outcome minus model, fed back shrunk.
-//   * Scoring: Brier for model and calibrated output.
+//   * Scoring: Brier for model and calibrated output + reliability table.
+//   * Strike ladder: P(close >= K) drawn as dashed lines with labels.
+//   * Trade: edge vs a manually entered market Up price, fractional Kelly.
 
 const NB = 25 // z-buckets of 0.25 from -3 to +3
+const FEE_C = 1.0 // fee + slippage per contract, cents
+const KELLY_FRAC = 0.25
 
 function normCdf(x: number): number {
   const t = 1.0 / (1.0 + 0.2316419 * Math.abs(x))
@@ -47,9 +51,14 @@ interface WinCfg {
   lenMin: number
 }
 
+interface RelRow {
+  n: number
+  avgP: number
+  happened: number
+}
+
 interface WinResult {
   name: string
-  on: boolean
   lenMin: number
   active: boolean
   wOpen: number | null
@@ -59,12 +68,25 @@ interface WinResult {
   pUp: number | null
   pModel: number | null
   pNext: number | null
+  sigMin: number | null
   bsModel: number
   bsCal: number
   bsN: number
   nWin: number
   nUp: number
+  rel: RelRow[]
   series: { t: number; p: number; open: number; start: number; end: number }[]
+}
+
+const DAILY_ANCHOR_MS = 22 * 3600000 // 17:00 ET in UTC (EST; DST shifts 1h)
+
+function winStartMs(lenMin: number, tms: number) {
+  if (lenMin === 1440) {
+    const L = 86400000
+    return Math.floor((tms - DAILY_ANCHOR_MS) / L) * L + DAILY_ANCHOR_MS
+  }
+  const L = lenMin * 60000
+  return Math.floor(tms / L) * L
 }
 
 function runModel(bars: Kline[], chartSec: number, volHL: number, kPrior: number, cfgs: WinCfg[]): WinResult[] {
@@ -72,7 +94,6 @@ function runModel(bars: Kline[], chartSec: number, volHL: number, kPrior: number
   const lam = Math.pow(0.5, 1.0 / volHL)
   const results: WinResult[] = cfgs.map((c) => ({
     name: c.name,
-    on: c.on,
     lenMin: c.lenMin,
     active: c.on && c.lenMin * 60 >= chartSec,
     wOpen: null,
@@ -82,11 +103,13 @@ function runModel(bars: Kline[], chartSec: number, volHL: number, kPrior: number
     pUp: null,
     pModel: null,
     pNext: null,
+    sigMin: null,
     bsModel: 0,
     bsCal: 0,
     bsN: 0,
     nWin: 0,
     nUp: 0,
+    rel: Array.from({ length: 10 }, () => ({ n: 0, avgP: 0, happened: 0 })),
     series: [],
   }))
   if (bars.length < 2) return results
@@ -108,9 +131,6 @@ function runModel(bars: Kline[], chartSec: number, volHL: number, kPrior: number
   }))
 
   let ev: number | null = null
-  const winStart = (lenMin: number, tms: number) => Math.floor(tms / (lenMin * 60000)) * lenMin * 60000
-  const endTime = (lenMin: number, start: number) => start + lenMin * 60000
-
   for (let i = 0; i < bars.length; i++) {
     const b = bars[i]
     const prevClose = i > 0 ? bars[i - 1].close : null
@@ -122,20 +142,24 @@ function runModel(bars: Kline[], chartSec: number, volHL: number, kPrior: number
       const s = st[wi]
       const res = results[wi]
       if (!res.active) return
-      const ws = winStart(cfg.lenMin, b.openTime)
+      const ws = winStartMs(cfg.lenMin, b.openTime)
       if (s.start === null || ws !== s.start) {
         if (s.full && s.wOpen !== null && prevClose !== null) {
           const up = prevClose >= s.wOpen
           const o = up ? 1.0 : 0.0
           for (let j = 0; j < s.pendB.length; j++) {
-            const bb = s.pendB[j]
+            const bk = s.pendB[j]
             const pm = s.pendM[j]
             const pc = s.pendP[j]
-            s.zN[bb] += 1
-            s.zRes[bb] += o - pm
+            s.zN[bk] += 1
+            s.zRes[bk] += o - pm
             res.bsModel += (pm - o) * (pm - o)
             res.bsCal += (pc - o) * (pc - o)
             res.bsN += 1
+            const bin = Math.min(9, Math.floor(pc * 10))
+            res.rel[bin].n += 1
+            res.rel[bin].avgP += pc
+            if (up) res.rel[bin].happened += 1
           }
           if (s.lastCol === 1) {
             s.uuN++
@@ -148,14 +172,14 @@ function runModel(bars: Kline[], chartSec: number, volHL: number, kPrior: number
           res.nWin++
           if (up) res.nUp++
         }
-        s.full = s.start !== null // first partial window never scored
+        s.full = s.start !== null
         s.start = ws
         s.wOpen = b.open
         s.pendB = []
         s.pendM = []
         s.pendP = []
       }
-      const end = endTime(cfg.lenMin, ws)
+      const end = ws + cfg.lenMin * 60000
       const tau = (end - b.closeTime) / 60000.0
       const d = s.wOpen ? Math.log(b.close / s.wOpen) : 0
       const live = tau > 0 && sigMin !== null && sigMin > 0
@@ -178,10 +202,43 @@ function runModel(bars: Kline[], chartSec: number, volHL: number, kPrior: number
       res.tau = tau
       res.pModel = pm
       res.pUp = pc
+      res.sigMin = sigMin
       res.series.push({ t: b.openTime, p: pc, open: b.open, start: ws, end })
     })
   }
   return results
+}
+
+// strike ladder for the given window at the last bar (Pine kOn block)
+function strikeLadder(w: WinResult, close: number, kN = 4, fixedStep = 0) {
+  if (!w.active || w.sigMin === null || w.tau === null || w.tau <= 0) return []
+  const expMove = close * w.sigMin * Math.sqrt(Math.max(w.tau, 1))
+  let step = fixedStep
+  if (!step) {
+    const m = Math.pow(10, Math.floor(Math.log10(Math.max(expMove * 0.5, 1))))
+    const n = (expMove * 0.5) / m
+    step = (n < 1.5 ? 1.0 : n < 2.25 ? 2.0 : n < 3.5 ? 2.5 : n < 7.5 ? 5.0 : 10.0) * m
+  }
+  const center = Math.round(close / step) * step
+  const out: { K: number; p: number }[] = []
+  for (let i = -kN; i <= kN; i++) {
+    const K = center + i * step
+    const z = Math.log(close / K) / (w.sigMin * Math.sqrt(Math.max(w.tau, 1)))
+    out.push({ K, p: normCdf(z) })
+  }
+  return out
+}
+
+function edgeCalc(p: number, priceC: number) {
+  const cY = (priceC + FEE_C) / 100
+  const cN = (100 - priceC + FEE_C) / 100
+  const eY = p - cY
+  const eN = 1 - p - cN
+  const yes = eY >= eN
+  const e = yes ? eY : eN
+  const c = yes ? cY : cN
+  const f = e > 0 && c < 1 ? (KELLY_FRAC * e) / (1 - c) : 0
+  return { yes, e, f }
 }
 
 const fmtLeft = (m: number | null) =>
@@ -199,7 +256,15 @@ const DEFAULT_WINDOWS: WinCfg[] = [
   { name: 'Poly 5m', on: true, lenMin: 5 },
   { name: 'Kalshi 15m', on: true, lenMin: 15 },
   { name: 'Hourly', on: true, lenMin: 60 },
+  { name: 'Daily', on: true, lenMin: 1440 },
 ]
+const LADDER_WIN = 'Kalshi 15m'
+
+interface Label {
+  y: number
+  text: string
+  color: string
+}
 
 // AlgoBots: Charts tab — TradingView lightweight-charts over Nautilus data,
 // with the Prediction Markets P(Up) model (Pine "Prob PM" port) on BTC/Kalshi.
@@ -210,6 +275,8 @@ export function DataPage() {
   const [status, setStatus] = useState<'loading' | 'live' | 'error'>('loading')
   const [bars, setBars] = useState<Kline[]>([])
   const [probOn, setProbOn] = useState(true)
+  const [mkt, setMkt] = useState<Record<string, string>>({ 'Kalshi 15m': '' })
+  const [labels, setLabels] = useState<Label[]>([])
 
   const containerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
@@ -233,7 +300,6 @@ export function DataPage() {
       wickDownColor: '#ef5350',
       borderVisible: false,
     })
-    // volume in its own bottom pane, like TradingView
     const vol = chart.addSeries(
       HistogramSeries,
       { priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false },
@@ -242,7 +308,7 @@ export function DataPage() {
     try {
       chart.panes()[1]?.setHeight(90)
     } catch {
-      /* pane sizing best-effort */
+      /* best-effort */
     }
     volRef.current = vol
     chartRef.current = chart
@@ -283,8 +349,6 @@ export function DataPage() {
     }
   }, [ticker, interval])
 
-  // the model consumes the FULL history (calibration needs samples); the chart
-  // renders only the recent tail so lightweight-charts stays fast
   const candles = useMemo<CandlestickData<Time>[]>(
     () =>
       bars.slice(-1200).map((k) => ({ time: (k.openTime / 1000) as Time, open: k.open, high: k.high, low: k.low, close: k.close })),
@@ -295,8 +359,13 @@ export function DataPage() {
     () => (probOn && bars.length > 2 ? runModel(bars, CHART_SEC[interval] ?? 60, 60, 30, DEFAULT_WINDOWS) : []),
     [bars, interval, probOn],
   )
+  const last = bars[bars.length - 1]
+  const ladder = useMemo(() => {
+    const w = windows.find((x) => x.name === LADDER_WIN)
+    return probOn && w && last ? strikeLadder(w, last.close) : []
+  }, [windows, last, probOn])
 
-  // candles + window-open lines (Pine drawOpen: dashed open line per window)
+  // candles + volume + window-open lines + strike ladder + labels
   useEffect(() => {
     const series = candleRef.current
     const chart = chartRef.current
@@ -320,10 +389,27 @@ export function DataPage() {
         }
       }
       overlayRefs.current = {}
+      const addLine = (t0: number, t1: number, value: number, color: string, key: string, style = 2) => {
+        if (t1 <= t0) return
+        const ls = chart.addSeries(LineSeries, {
+          color,
+          lineWidth: 1,
+          lineStyle: style,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+        })
+        try {
+          ls.setData([{ time: (t0 / 1000) as Time, value }, { time: (t1 / 1000) as Time, value }])
+          overlayRefs.current[key] = ls
+        } catch {
+          chart.removeSeries(ls)
+        }
+      }
       if (probOn) {
+        // window-open dashed lines (last ~40 windows per lane)
         for (const w of windows) {
-          if (!w.active || w.start === null || w.wOpen === null || w.end === null) continue
-          // one segment per window, last ~40 windows per lane
+          if (!w.active || w.start === null || w.wOpen === null) continue
           const keepBars = 40 * Math.max(1, w.lenMin / (CHART_SEC[interval] / 60))
           const segs = new Map<number, { start: number; end: number; open: number; p: number }>()
           for (const pt of w.series.slice(-keepBars)) {
@@ -332,38 +418,39 @@ export function DataPage() {
             else segs.set(pt.start, { start: pt.start, end: pt.end, open: pt.open, p: pt.p })
           }
           for (const [, seg] of segs) {
-            const t0 = (seg.start / 1000) as Time
-            const t1 = (Math.min(seg.end, bars[bars.length - 1].closeTime) / 1000) as Time
-            if (Number(t1) <= Number(t0)) continue
-            const up = seg.p >= 0.5
-            const ls = chart.addSeries(LineSeries, {
-              color: up ? '#26a69a' : '#ef5350',
-              lineWidth: 1,
-              lineStyle: 2, // dashed
-              priceLineVisible: false,
-              lastValueVisible: false,
-              crosshairMarkerVisible: false,
-            })
-            const data: LineData<Time>[] = [
-              { time: t0, value: seg.open },
-              { time: t1, value: seg.open },
-            ]
-            try {
-              ls.setData(data)
-              overlayRefs.current[`${w.name}-${seg.start}`] = ls
-            } catch {
-              chart.removeSeries(ls)
-            }
+            const t1 = Math.min(seg.end, last.closeTime)
+            addLine(seg.start, t1, seg.open, seg.p >= 0.5 ? '#26a69a' : '#ef5350', `${w.name}-${seg.start}`)
+          }
+        }
+        // strike ladder (Pine kOn block): dotted lines + labels
+        const lw = windows.find((x) => x.name === LADDER_WIN)
+        if (lw && last && lw.end) {
+          for (const { K, p } of ladder) {
+            const t0 = Math.max(last.openTime, lw.end - 30 * 60000)
+            addLine(t0, lw.end, K, p >= 0.5 ? 'rgba(38,166,154,0.7)' : 'rgba(239,83,80,0.7)', `k-${K}`, 3)
           }
         }
       }
       chart.timeScale().fitContent()
+      // ladder labels at their price coordinates
+      if (probOn && ladder.length) {
+        const out: Label[] = []
+        const h = containerRef.current?.clientHeight ?? 0
+        for (const { K, p } of ladder) {
+          const y = series.priceToCoordinate(K)
+          if (y !== null && y > 10 && y < h - 130) {
+            out.push({ y, text: `≥ ${K.toFixed(0)}  ${(p * 100).toFixed(1)}%`, color: p >= 0.5 ? '#26a69a' : '#ef5350' })
+          }
+        }
+        setLabels(out)
+      } else {
+        setLabels([])
+      }
     } catch {
       /* keep the chart alive */
     }
-  }, [candles, bars, windows, probOn, interval])
+  }, [candles, bars, windows, ladder, probOn, interval])
 
-  const last = bars[bars.length - 1]
   const prev = bars[bars.length - 2]
   const change = last && prev ? ((last.close - prev.close) / prev.close) * 100 : 0
 
@@ -371,6 +458,8 @@ export function DataPage() {
     const v = input.trim().toUpperCase()
     if (v) setTicker(v)
   }
+
+  const calWin = windows.find((w) => w.name === 'Kalshi 15m')
 
   return (
     <div className="h-[calc(100vh-64px)] w-full flex flex-col">
@@ -434,44 +523,71 @@ export function DataPage() {
         </span>
       </div>
       <div className="relative flex-1 w-full">
+        {/* probability panel (Pine showTbl) */}
         {probOn && windows.length > 0 && (
-          <div className="absolute top-1 right-1 z-10 bg-white/95 border border-[#D5CCBA] rounded shadow text-[10px] leading-tight pointer-events-none">
+          <div className="absolute top-1 right-1 z-10 bg-white/95 border border-[#D5CCBA] rounded shadow text-[10px] leading-tight">
             <table className="border-collapse table-fixed">
               <thead>
                 <tr className="text-[#6B655A]">
-                  <th className="px-1.5 py-0.5 text-left font-semibold">{ticker} window</th>
-                  <th className="px-1.5 py-0.5 whitespace-nowrap">Left</th>
-                  <th className="px-1.5 py-0.5 whitespace-nowrap">vs open</th>
-                  <th className="px-1.5 py-0.5 whitespace-nowrap">P(Up)</th>
-                  <th className="px-1.5 py-0.5 whitespace-nowrap">Model</th>
-                  <th className="px-1.5 py-0.5 whitespace-nowrap">Next</th>
-                  <th className="px-1.5 py-0.5 whitespace-nowrap">Brier (n)</th>
+                  <th className="px-1.5 py-0.5 text-left font-semibold">{ticker}</th>
+                  <th className="px-1.5 py-0.5">Left</th>
+                  <th className="px-1.5 py-0.5">vs open</th>
+                  <th className="px-1.5 py-0.5">1σ</th>
+                  <th className="px-1.5 py-0.5">P(Up)</th>
+                  <th className="px-1.5 py-0.5">Model</th>
+                  <th className="px-1.5 py-0.5">Next</th>
+                  <th className="px-1.5 py-0.5">Brier</th>
+                  <th className="px-1.5 py-0.5">UP¢</th>
+                  <th className="px-1.5 py-0.5">Trade</th>
                 </tr>
               </thead>
               <tbody>
                 {windows.map((w) => {
                   const dPx = w.wOpen !== null && last ? last.close - w.wOpen : null
+                  const sd =
+                    last && w.sigMin !== null && w.tau !== null
+                      ? last.close * w.sigMin * Math.sqrt(Math.max(w.tau, 0))
+                      : null
                   const bs = w.bsN > 0 ? w.bsCal / w.bsN : null
+                  const px = parseFloat(mkt[w.name] || '')
+                  let trade = '—'
+                  if (w.pUp !== null && px > 0) {
+                    const { yes, e, f } = edgeCalc(w.pUp, px)
+                    trade =
+                      e <= 0
+                        ? 'no edge'
+                        : `BUY ${yes ? 'UP' : 'DN'} +${(e * 100).toFixed(1)}¢ · ${(f * 100).toFixed(1)}%`
+                  }
                   return (
                     <tr key={w.name} className="border-t border-[#E7E0D2]">
                       <td className="px-1.5 py-0.5 font-semibold whitespace-nowrap">{w.name}</td>
-                      <td className="px-1.5 py-0.5 text-center">{w.active ? fmtLeft(w.tau) : 'TF too high'}</td>
-                      <td className={`px-2 py-1 text-center font-mono ${(dPx ?? 0) >= 0 ? 'text-[#26a69a]' : 'text-[#ef5350]'}`}>
+                      <td className="px-1.5 py-0.5 text-center whitespace-nowrap">{w.active ? fmtLeft(w.tau) : 'TF hi'}</td>
+                      <td className={`px-1.5 py-0.5 text-center font-mono ${(dPx ?? 0) >= 0 ? 'text-[#26a69a]' : 'text-[#ef5350]'}`}>
                         {dPx === null ? '—' : (dPx >= 0 ? '+' : '') + dPx.toFixed(2)}
                       </td>
-                      <td className={`px-2 py-1 text-center font-mono font-bold ${w.pUp >= 0.5 ? 'text-[#26a69a]' : 'text-[#ef5350]'}`}>
+                      <td className="px-1.5 py-0.5 text-center font-mono text-[#6B655A]">{sd === null ? '—' : '±' + sd.toFixed(0)}</td>
+                      <td className={`px-1.5 py-0.5 text-center font-mono font-bold ${w.pUp >= 0.5 ? 'text-[#26a69a]' : 'text-[#ef5350]'}`}>
                         {w.active ? pct(w.pUp) : '—'}
                       </td>
                       <td className="px-1.5 py-0.5 text-center font-mono text-[#6B655A]">{w.active ? pct(w.pModel) : '—'}</td>
-                      <td className={`px-2 py-1 text-center font-mono ${w.pNext >= 0.5 ? 'text-[#26a69a]' : 'text-[#ef5350]'}`}>
+                      <td className={`px-1.5 py-0.5 text-center font-mono ${w.pNext >= 0.5 ? 'text-[#26a69a]' : 'text-[#ef5350]'}`}>
                         {w.active ? pct(w.pNext) : '—'}
                       </td>
-                      <td
-                        className="px-1.5 py-0.5 text-center font-mono text-[#6B655A]"
-                        title="Brier of calibrated P(Up), windows scored (coin flip = 0.250)"
-                      >
-                        {bs === null ? '—' : `${bs.toFixed(3)} (${w.nWin})`}
+                      <td className="px-1.5 py-0.5 text-center font-mono text-[#6B655A]" title={`windows scored: ${w.nWin}`}>
+                        {bs === null ? '—' : bs.toFixed(3)}
                       </td>
+                      <td className="px-1 py-0.5 text-center">
+                        <input
+                          type="number"
+                          min={0}
+                          max={99}
+                          value={mkt[w.name] ?? ''}
+                          onChange={(e) => setMkt((m) => ({ ...m, [w.name]: e.target.value }))}
+                          className="w-11 px-1 border border-[#D5CCBA] rounded bg-white text-center"
+                          placeholder="—"
+                        />
+                      </td>
+                      <td className="px-1.5 py-0.5 text-center font-mono whitespace-nowrap">{trade}</td>
                     </tr>
                   )
                 })}
@@ -479,6 +595,67 @@ export function DataPage() {
             </table>
           </div>
         )}
+        {/* calibration panel (Pine showRel) */}
+        {probOn && calWin && calWin.rel.some((r) => r.n > 0) && (
+          <div className="absolute bottom-24 right-1 z-10 bg-white/95 border border-[#D5CCBA] rounded shadow text-[10px] leading-tight">
+            <table className="border-collapse">
+              <thead>
+                <tr className="text-[#6B655A]">
+                  <th className="px-1.5 py-0.5 text-left font-semibold" colSpan={4}>
+                    Calibration: {calWin.name}
+                  </th>
+                </tr>
+                <tr className="text-[#6B655A]">
+                  <th className="px-1.5 py-0.5">Said</th>
+                  <th className="px-1.5 py-0.5">Avg P</th>
+                  <th className="px-1.5 py-0.5">Happened</th>
+                  <th className="px-1.5 py-0.5">n</th>
+                </tr>
+              </thead>
+              <tbody>
+                {calWin.rel.map((r, i) => (
+                  <tr key={i} className="border-t border-[#E7E0D2]">
+                    <td className="px-1.5 py-0.5">
+                      {i * 10}-{i * 10 + 10}%
+                    </td>
+                    <td className="px-1.5 py-0.5 font-mono">{r.n > 0 ? pct(r.avgP / r.n) : '—'}</td>
+                    <td
+                      className={`px-1.5 py-0.5 font-mono ${
+                        r.n === 0
+                          ? 'text-[#6B655A]'
+                          : Math.abs(r.happened / r.n - r.avgP / r.n) <= 0.05
+                            ? 'text-[#26a69a]'
+                            : Math.abs(r.happened / r.n - r.avgP / r.n) <= 0.1
+                              ? 'text-[#FF9800]'
+                              : 'text-[#ef5350]'
+                      }`}
+                    >
+                      {r.n > 0 ? pct(r.happened / r.n) : '—'}
+                    </td>
+                    <td className="px-1.5 py-0.5 text-[#6B655A]">{r.n}</td>
+                  </tr>
+                ))}
+                <tr className="border-t border-[#E7E0D2]">
+                  <td className="px-1.5 py-0.5" colSpan={4}>
+                    Brier model {(calWin.bsModel / Math.max(calWin.bsN, 1)).toFixed(4)} · calibrated{' '}
+                    {(calWin.bsCal / Math.max(calWin.bsN, 1)).toFixed(4)} · coin flip 0.2500
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+        {/* strike ladder labels */}
+        {probOn &&
+          labels.map((l, i) => (
+            <div
+              key={i}
+              className="absolute right-16 z-10 px-1.5 py-0.5 bg-white/85 rounded text-[10px] font-mono pointer-events-none whitespace-nowrap"
+              style={{ top: l.y - 7, color: l.color }}
+            >
+              {l.text}
+            </div>
+          ))}
         <div ref={containerRef} className="absolute inset-0" />
       </div>
     </div>
