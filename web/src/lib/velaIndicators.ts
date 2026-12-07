@@ -54,6 +54,8 @@ export function registerAlgoBotsIndicators() {
         kPrior = Math.max(1, Number(inputs.calibrationPrior ?? 30))
       }
 
+      let lastCol = 0
+
       const compute = () => {
         if (!ctx) return
         const bars = ctx.bars()
@@ -164,8 +166,6 @@ export function registerAlgoBotsIndicators() {
           ],
         })
       }
-
-      let lastCol = 0
 
       return {
         start: (c, inputs) => {
