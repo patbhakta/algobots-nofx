@@ -138,7 +138,7 @@ export function AiChat() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-72px)] pt-[72px] w-full bg-neutral-100">
+    <div className="flex h-[calc(100vh-72px)] w-full bg-neutral-100">
       {/* sidebar — Open-WebUI style dark */}
       <aside className="w-60 shrink-0 bg-neutral-900 text-neutral-200 flex flex-col">
         <div className="p-3">
@@ -245,7 +245,7 @@ export function AiChat() {
         {/* composer */}
         <div className="border-t border-neutral-200 p-4 bg-white">
           <div className="max-w-3xl mx-auto">
-            <div className="flex items-end gap-2 rounded-2xl border border-neutral-300 focus-within:border-neutral-500 bg-white shadow-sm px-3 py-2">
+            <div className="flex items-end gap-2 rounded-2xl border border-neutral-300 focus-within:ring-1 focus-within:ring-neutral-400 bg-white shadow-sm px-3 py-2">
               <textarea
                 ref={taRef}
                 value={input}
