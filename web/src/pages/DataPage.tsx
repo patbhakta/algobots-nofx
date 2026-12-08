@@ -99,7 +99,7 @@ function registerPineEditorPanel() {
       presetLabel.style.cssText = 'font-size:10px;font-weight:700;color:#8B6F1A;letter-spacing:0.04em;text-transform:uppercase;'
       presetLabel.dataset.patPreset = '1'
       wrap.appendChild(presetLabel)
-      const mkPreset = (name, src, title) => {
+      const mkPreset = (name: string, src: string, title: string) => {
         const b = document.createElement('button')
         b.textContent = name
         b.title = title
@@ -250,13 +250,15 @@ function registerPineEditorPanel() {
   })
 }
 
-// ---- Backtest panel: runs the Pine engine DIRECTLY on deep warehouse bars ----
+// ---- Indicator preview panel: runs the Pine engine IN THE BROWSER on deep warehouse bars ----
+// ALG-3555: this is NOT a backtest of record. Engine backtests (Nautilus, same
+// executor as the paper bot, dataset-hash receipts) run from the Strategy tab.
 // (the chart's live-stream execution lane does not replay the broker; a static
 // full-history run does — pinets trades correctly, verified in isolation)
 function registerBacktestPanel() {
   registerSidePanel({
     id: 'algobots.backtest',
-    title: 'Backtest',
+    title: 'Indicator preview',
     icon: 'algobots-backtest',
     width: 400,
     resizable: true,
@@ -273,7 +275,9 @@ function registerBacktestPanel() {
       const head = document.createElement('div')
       head.style.cssText = 'padding:10px 12px 6px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid #E7E0D2;'
       const hint = document.createElement('div')
-      hint.textContent = 'Backtest a strategy() script on the deep BTC 1m warehouse history.'
+      hint.textContent =
+        'Indicator preview: runs a Pine strategy() script in your browser on BTC 1m warehouse bars. ' +
+        'Not a Nautilus backtest. Engine backtests with dataset-hash receipts run from the Strategy tab.'
       hint.style.cssText = 'font-size:11px;color:#6B655A;'
       const ta = document.createElement('textarea')
       ta.spellcheck = false
@@ -308,7 +312,7 @@ function registerBacktestPanel() {
       for (const sel of [daysSel, symSel, engSel])
         sel.style.cssText = 'border:1px solid #D5CCBA;border-radius:6px;padding:5px 6px;font-size:11px;background:#fff;'
       const run = document.createElement('button')
-      run.textContent = 'Run backtest'
+      run.textContent = 'Run preview'
       run.style.cssText =
         'padding:6px 14px;border-radius:8px;border:none;background:#1A1813;color:#F1ECE2;font-weight:600;font-size:12px;cursor:pointer;'
       const status = document.createElement('span')
@@ -386,7 +390,9 @@ function registerBacktestPanel() {
         }
       }
       refreshLib()
-      wrap.appendChild(lib)
+      // was wrap.appendChild(lib): `wrap` is the Pine editor panel's local, so this threw a
+      // ReferenceError and mount() died before run.onclick was wired (button inert).
+      head.appendChild(lib)
 
       run.onclick = async () => {
         const src = ta.value.trim()
@@ -407,7 +413,7 @@ function registerBacktestPanel() {
           const rows = await r.json()
           if (!Array.isArray(rows) || rows.length < 10) throw new Error('no bars from the warehouse')
           rows.sort((a: { openTime: number }, b: { openTime: number }) => a.openTime - b.openTime)
-          status.textContent = 'running backtest on ' + rows.length + ' bars…'
+          status.textContent = 'running in-browser preview on ' + rows.length + ' bars…'
           let st: Record<string, unknown>
           if (engine === 'pinewasm') {
             const pw = await import('@aiedge/pinewasm')
@@ -509,7 +515,7 @@ function registerBacktestPanel() {
             html += '</table>'
           }
           out.innerHTML = html
-          status.textContent = '✓ backtest complete'
+          status.textContent = '✓ preview complete (in-browser, not Nautilus)'
           status.style.color = '#26a69a'
         } catch (e) {
           status.textContent = String((e as Error).message || e).slice(0, 160)
