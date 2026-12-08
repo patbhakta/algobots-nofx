@@ -37,6 +37,8 @@ import type {
 // ALG-3472: buildDashboardPath, ROUTES unused after removing Autopilot redirect
 import { CoinflipStrategyCard } from '../components/strategy/CoinflipStrategyCard'
 import { ArmGrid } from '../components/strategy/ArmGrid'
+import { StudioLoopPanel } from '../components/strategy/StudioLoopPanel'
+import { ErrorBoundary } from '../components/common/ErrorBoundary'
 
 const API_BASE = import.meta.env.VITE_API_BASE || ''
 
@@ -1439,6 +1441,9 @@ export function StrategyStudioPage() {
         <main className="overflow-y-auto p-5">
           <div className="mx-auto max-w-7xl space-y-6">
             <StrategyStatusStrip strategies={strategies} />
+            <ErrorBoundary label="StudioLoop">
+              <StudioLoopPanel token={token} />
+            </ErrorBoundary>
             <ArmGrid token={token} />
             <CoinflipStrategyCard
               token={token}
