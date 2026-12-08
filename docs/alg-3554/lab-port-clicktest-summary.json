@@ -1,0 +1,66 @@
+{
+  "base": "http://100.82.57.72:8223",
+  "name": "ALG-3554 port RSI momentum 5m mxe9hlnh",
+  "draftId": "20f2e372-da52-404f-bade-fe2a1717a842",
+  "gate0": {
+    "enabled": false,
+    "text": "Run a backtest to produce evidence first."
+  },
+  "receipt": {
+    "seconds": 118,
+    "dataset": "binance-btc5m-9011059942ee0cdf",
+    "sha256": "142a7da8164433e222dedc0fed0b0e21431459933c6234609630187bf76d786e",
+    "fillRows": 364
+  },
+  "gate1": {
+    "enabled": true,
+    "text": "Compiled + backtest evidence present."
+  },
+  "gate2": {
+    "enabled": false,
+    "text": "Run a backtest to produce evidence first."
+  },
+  "bump": {
+    "from": 2,
+    "status": 200,
+    "to": 3
+  },
+  "staleStatus": 409,
+  "pine": {
+    "handles": 1,
+    "textHits": 4,
+    "oldLabel": 0
+  },
+  "calls": [
+    "GET /api/deployments/fleet/breaker 200",
+    "GET /api/accounts 200",
+    "POST /api/studio/strategies 201",
+    "POST /api/studio/strategies/20f2e372-da52-404f-bade-fe2a1717a842/compile 201",
+    "GET /api/studio/strategies/20f2e372-da52-404f-bade-fe2a1717a842/snapshots 200",
+    "POST /api/studio/strategies/20f2e372-da52-404f-bade-fe2a1717a842/backtest 201",
+    "PATCH /api/studio/strategies/20f2e372-da52-404f-bade-fe2a1717a842 200",
+    "POST /api/studio/strategies/20f2e372-da52-404f-bade-fe2a1717a842/compile 201",
+    "GET /api/studio/strategies/20f2e372-da52-404f-bade-fe2a1717a842/snapshots 200",
+    "GET /api/studio/strategies/20f2e372-da52-404f-bade-fe2a1717a842 200",
+    "PATCH /api/studio/strategies/20f2e372-da52-404f-bade-fe2a1717a842 200",
+    "PATCH /api/studio/strategies/20f2e372-da52-404f-bade-fe2a1717a842 409"
+  ],
+  "errors": [],
+  "log": [
+    "2026-12-08T05:31:31.286Z lab rendered on /strategy",
+    "2026-12-08T05:31:31.773Z compile: compiled · condition_dsl.v1 · deployable · ALG-3554 port RSI momentum 5m mxe9hlnh · id 20f2e372-da52-404f-bade-fe2a1717a842 · rev 1",
+    "2026-12-08T05:31:31.779Z deploy gate BEFORE backtest: enabled=false · Run a backtest to produce evidence first.",
+    "2026-12-08T05:33:30.405Z backtest: {\"seconds\":118,\"dataset\":\"binance-btc5m-9011059942ee0cdf\",\"sha256\":\"142a7da8164433e222dedc0fed0b0e21431459933c6234609630187bf76d786e\",\"fillRows\":364}",
+    "2026-12-08T05:33:30.589Z fills summary: FILLS (364)",
+    "2026-12-08T05:33:30.610Z deploy gate AFTER backtest: enabled=true · Compiled + backtest evidence present.",
+    "2026-12-08T05:33:31.094Z PATCH revision -> 200",
+    "2026-12-08T05:33:48.224Z after save: Saved revision 2 and recompiled it. · ALG-3554 port RSI momentum 5m mxe9hlnh · id 20f2e372-da52-404f-bade-fe2a1717a842 · rev 2",
+    "2026-12-08T05:33:48.232Z deploy gate after new revision (no backtest yet): enabled=false · Run a backtest to produce evidence first.",
+    "2026-12-08T05:33:48.410Z out-of-band PATCH (other client): {\"from\":2,\"status\":200,\"to\":3}",
+    "2026-12-08T05:33:48.561Z stale PATCH -> 409 · UI: Stale revision (409): Draft is at revision 3, not 2; reload and retry",
+    "2026-12-08T05:33:48.644Z FAIL Stale revision (409): Draft is at revision 3, not 2; reload and retry",
+    "2026-12-08T05:33:56.628Z Pine panel: \"Indicator preview\" handles=1 text-hits=4 · old \"Backtest\" handles=0",
+    "2026-12-08T05:33:56.807Z api calls: GET /api/deployments/fleet/breaker 200 | GET /api/accounts 200 | POST /api/studio/strategies 201 | POST /api/studio/strategies/20f2e372-da52-404f-bade-fe2a1717a842/compile 201 | GET /api/studio/strategies/20f2e372-da52-404f-bade-fe2a1717a842/snapshots 200 | POST /api/studio/strategies/20f2e372-da52-404f-bade-fe2a1717a842/backtest 201 | PATCH /api/studio/strategies/20f2e372-da52-404f-bade-fe2a1717a842 200 | POST /api/studio/strategies/20f2e372-da52-404f-bade-fe2a1717a842/compile 201 | GET /api/studio/strategies/20f2e372-da52-404f-bade-fe2a1717a842/snapshots 200 | GET /api/studio/strategies/20f2e372-da52-404f-bade-fe2a1717a842 200 | PATCH /api/studio/strategies/20f2e372-da52-404f-bade-fe2a1717a842 200 | PATCH /api/studio/strategies/20f2e372-da52-404f-bade-fe2a1717a842 409",
+    "2026-12-08T05:33:56.807Z page errors: none"
+  ]
+}
