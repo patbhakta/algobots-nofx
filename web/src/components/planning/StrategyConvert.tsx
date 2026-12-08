@@ -28,12 +28,70 @@ interface CompileResult {
 export function StrategyConvert() {
   const [source, setSource] = useState('')
   const [name, setName] = useState('')
-  const [busy, setBusy] = useState<'' | 'convert' | 'compile'>('')
+  const [busy, setBusy] = useState<'' | 'convert' | 'compile' | 'backtest'>('')
   const [error, setError] = useState('')
   const [result, setResult] = useState<ConvertResponse | null>(null)
   const [compiled, setCompiled] = useState<CompileResult | null>(null)
   const [published, setPublished] = useState('')
-  let _draftId: string | null = null
+  // strategy id MUST survive re-renders (busy toggles) — useState, not a let.
+  const [draftId, setDraftId] = useState<string | null>(null)
+
+  const [backtest, setBacktest] = useState<null | {
+    metrics: Record<string, string | number>
+    equity_curve: Array<{ ts: number; equity: string }>
+    dataset: { id?: string; sha256?: string; rows?: number }
+    executor?: string
+  }>(null)
+
+  // Verified replay lanes (2026-12-08): cadence -> warehouse dataset. A mismatch
+  // is refused by the engine, so the snapshot must match the draft's cadence.
+  const LANE_DATASET: Record<string, string> = {
+    '5m': 'binance-btc5m',
+    '15m': 'massive-btc15m',
+    '1d': 'openbb-spy-daily',
+  }
+
+  const runBacktest = async () => {
+    if (!result || busy) return
+    setBusy('backtest')
+    setError('')
+    setBacktest(null)
+    try {
+      // find the lane-matched snapshot for this draft
+      const snaps = await fetch(`/api/studio/strategies/${draftId}/snapshots`).then((r) => r.json())
+      const lane = LANE_DATASET[result.draft.signals?.cadence ?? ''] ?? ''
+      const list: Array<Record<string, unknown>> = Array.isArray(snaps?.snapshots) ? snaps.snapshots : []
+      const chosen = list.find((x) => String(x.dataset) === lane) ?? list[0]
+      const snapshotId = chosen ? String(chosen.catalog_path) : ''
+      if (!snapshotId) throw new Error('no warehouse snapshot for this strategy')
+      const run = await fetch(`/api/studio/strategies/${draftId}/backtest`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ snapshot_id: snapshotId }),
+      })
+      const d = await run.json()
+      if (!run.ok) {
+        const detail = d?.detail
+        const msg =
+          typeof detail === 'string'
+            ? detail
+            : detail?.message
+              ? `${detail.field ?? 'backtest'}: ${detail.message}`
+              : `backtest failed (${run.status})`
+        throw new Error(msg)
+      }
+      setBacktest({
+        metrics: d.metrics ?? {},
+        equity_curve: d.equity_curve ?? [],
+        dataset: d.dataset ?? {},
+        executor: d.executor,
+      })
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setBusy('')
+    }
+  }
 
   const convert = async () => {
     if (!source.trim()) return
@@ -89,7 +147,7 @@ export function StrategyConvert() {
         return
       }
       setCompiled(compd)
-      _draftId = cd.id
+      setDraftId(cd.id)
     } catch (e) {
       setError(String(e))
     } finally {
@@ -174,7 +232,7 @@ export function StrategyConvert() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                   name: result?.draft.name,
-                  draft_id: _draftId,
+                  draft_id: draftId,
                   artifact_hash: compiled.artifact_hash,
                   draft: result?.draft,
                 }),
@@ -199,6 +257,37 @@ export function StrategyConvert() {
               {w}
             </div>
           ))}
+        </div>
+      )}
+      {compiled && !backtest && (
+        <button
+          onClick={runBacktest}
+          disabled={busy !== ''}
+          className="px-4 py-1.5 rounded-md bg-[#26a69a] hover:bg-[#2bb673] disabled:opacity-40 text-white text-sm font-semibold"
+        >
+          {busy === 'backtest' ? 'Running on Nautilus… (can take a minute)' : 'Run Nautilus backtest'}
+        </button>
+      )}
+      {backtest && (
+        <div className="rounded-md border border-emerald-800 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200 space-y-2">
+          <div className="font-semibold">Engine results — NautilusTrader BacktestEngine</div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1 font-mono">
+            <span>start ${String(backtest.metrics.starting_equity ?? '—')}</span>
+            <span>end ${String(backtest.metrics.ending_equity ?? '—')}</span>
+            <span className={Number(backtest.metrics.pnl) >= 0 ? 'text-emerald-400' : 'text-red-400'}>
+              PnL ${String(backtest.metrics.pnl ?? '—')}
+            </span>
+            <span>fills {String(backtest.metrics.filled ?? '—')}</span>
+            <span>intervals {String(backtest.metrics.intervals ?? '—')}</span>
+            <span>max dd ${String(backtest.metrics.max_drawdown ?? '—')}</span>
+          </div>
+          <div className="font-mono opacity-70">
+            dataset {backtest.dataset.id ?? '—'} · sha {String(backtest.dataset.sha256 ?? '—').slice(0, 16)}… ·
+            rows {String(backtest.dataset.rows ?? '—')} · executor {backtest.executor ?? '—'}
+          </div>
+          <div className="opacity-80">
+            Full results also appear on the Strategy tab and the leaderboard.
+          </div>
         </div>
       )}
     </div>

@@ -293,7 +293,7 @@ export function AiChat() {
       </div>
 
       {/* converter panel */}
-      <div className="w-[400px] shrink-0 border-l border-neutral-200 bg-neutral-50 overflow-y-auto hidden 2xl:block">
+      <div className="w-[400px] shrink-0 border-l border-neutral-200 bg-neutral-50 overflow-y-auto hidden xl:block">
         <div className="p-3 text-xs font-semibold uppercase tracking-widest text-neutral-500">Strategy converter</div>
         <div className="p-2">
           <StrategyConvert />
