@@ -387,6 +387,10 @@ export interface StudioStrategyRow {
 
 // Verified live (200): compile returns artifact fields at the TOP level.
 export interface StudioCompileResult {
+  // ALG-3554: the compile record also carries the deployable spec row id.
+  strategy_id?: string
+  deployable?: boolean
+  draft_revision?: number
   artifact_hash: string
   compiler_version: string
   source_schema_version: number
@@ -409,8 +413,54 @@ export interface StudioSnapshot {
   engine_events: number
 }
 
+export interface StudioTrade {
+  event?: string
+  side?: string
+  qty?: string
+  price?: string
+  fee?: string
+  order_id?: string
+  signal_ts?: number
+}
+
+// ALG-3554: deploy target (control-plane accounts) and deployment row.
+export interface StudioAccount {
+  id: string
+  label: string
+  mode: string
+  status?: string
+}
+
+export interface StudioDeployment {
+  id: string
+  status: string
+  symbol: string
+  max_order_value: string
+  max_daily_loss: string
+}
+
+export interface StudioDeployRequest {
+  strategy_id: string
+  account_id: string
+  symbol: string
+  max_order_value: string
+  max_daily_loss: string
+}
+
+/** Error from a studio route; `status` lets the UI tell a stale revision (409) apart. */
+export class StudioApiError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'StudioApiError'
+    this.status = status
+  }
+}
+
 export interface StudioBacktestResult {
   id: string
+  artifact?: { artifact_hash?: string; strategy_id?: string; implementation?: string }
+  trades?: StudioTrade[]
   // Verified live (201, binance-btc5m run): decimal values are STRINGS;
   // there is no pnl_pct / max_drawdown_pct / days — the UI computes them.
   metrics: {
@@ -439,18 +489,29 @@ export interface StudioBacktestResult {
 }
 
 // httpClient only reads `error`/`message`; studio routes answer with FastAPI-style `detail`.
-function studioError(result: ApiResponse<unknown>, fallback: string): Error {
+function studioError(result: ApiResponse<unknown>, fallback: string): StudioApiError {
+  const status = result.statusCode ?? 0
   const detail = result.errorData?.detail
-  if (typeof detail === 'string' && detail) return new Error(detail)
+  if (typeof detail === 'string' && detail) return new StudioApiError(detail, status)
   if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
     const field = (detail as { field?: string }).field
     const message = (detail as { message?: string }).message
-    if (message) return new Error(field ? `${field}: ${message}` : message)
+    if (message) return new StudioApiError(field ? `${field}: ${message}` : message, status)
   }
   if (Array.isArray(detail) && detail.length) {
-    return new Error(detail.map((item) => item?.msg ?? '').filter(Boolean).join('; '))
+    return new StudioApiError(
+      detail
+        .map((item) => {
+          const loc = Array.isArray(item?.loc) ? item.loc.filter((x: unknown) => x !== 'body').join('.') : ''
+          const msg = item?.msg ?? ''
+          return loc && msg ? `${loc}: ${msg}` : msg
+        })
+        .filter(Boolean)
+        .join('; '),
+      status
+    )
   }
-  return new Error(result.message || fallback)
+  return new StudioApiError(result.message || fallback, status)
 }
 
 export const dataApi = {
@@ -792,6 +853,32 @@ export const dataApi = {
     if (!result.success) throw studioError(result, 'Failed to fetch studio snapshots')
     const snapshots = result.data?.snapshots
     return Array.isArray(snapshots) ? snapshots : []
+  },
+
+  // ALG-3554: save a new revision; the API answers 409 when `revision` is stale.
+  async reviseStudioStrategy(
+    strategyId: string,
+    revision: number,
+    draft: StudioDraftV1
+  ): Promise<StudioStrategyRow> {
+    const result = await httpClient.request<StudioStrategyRow>(
+      `${API_BASE}/studio/strategies/${strategyId}`,
+      { method: 'PATCH', data: { revision, draft } }
+    )
+    if (!result.success) throw studioError(result, 'Failed to save studio revision')
+    return result.data!
+  },
+
+  async getStudioAccounts(): Promise<StudioAccount[]> {
+    const result = await httpClient.get<StudioAccount[]>(`${API_BASE}/accounts`)
+    if (!result.success) throw studioError(result, 'Failed to fetch accounts')
+    return Array.isArray(result.data) ? result.data : []
+  },
+
+  async createStudioDeployment(body: StudioDeployRequest): Promise<StudioDeployment> {
+    const result = await httpClient.post<StudioDeployment>(`${API_BASE}/deployments`, body)
+    if (!result.success) throw studioError(result, 'Deploy failed')
+    return result.data!
   },
 
   async runStudioBacktest(

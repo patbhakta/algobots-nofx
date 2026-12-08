@@ -152,7 +152,7 @@ export function StrategyConvert() {
           )}
           <details>
             <summary className="text-xs cursor-pointer opacity-70">
-              Draft JSON — {result.draft.name} ({result.draft.universe?.symbols?.join?.(', ')})
+              Draft JSON — {result.draft.name} ({(result.draft.universe?.symbols as string[] | undefined)?.join(', ')})
             </summary>
             <pre className="mt-1 max-h-64 overflow-auto rounded-md bg-neutral-950 p-2 text-[10px] leading-tight">
               {JSON.stringify(result.draft, null, 2)}

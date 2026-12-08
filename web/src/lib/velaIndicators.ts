@@ -181,6 +181,10 @@ export function registerAlgoBotsIndicators() {
           read(inputs)
           compute()
         },
+        // Pure compute over the bars already loaded: nothing to pause or tear down.
+        suspend: () => {},
+        resume: compute,
+        stop: () => {},
       }
     },
   })

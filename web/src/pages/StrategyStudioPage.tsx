@@ -1,16 +1,12 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 // ALG-3472: useNavigate unused after removing Autopilot redirect
 import {
-  ArrowDownRight,
-  ArrowUpRight,
   Check,
   Loader2,
   Play,
-  RefreshCw,
   Save,
   Shield,
   Sparkles,
-  Target,
   Trash2,
 } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
@@ -29,11 +25,7 @@ import type {
 // ALG-3472: launchAutopilot disabled — calls upstream backends we don't run
 import type {
   MarketSymbol,
-  VergexHeatmapBin,
-  VergexHeatmapResponse,
   VergexSignalItem,
-  VergexDirectionCurrentResponse,
-  VergexDirectionHistoryResponse,
   StudioBacktestResult,
   StudioCadence,
   StudioCompileResult,
@@ -42,45 +34,22 @@ import type {
   StudioIndicatorKind,
   StudioSnapshot,
   StudioStrategyRow,
+  StudioAccount,
+  StudioDeployment,
+  StudioTrade,
 } from '../lib/api/data'
+import { StudioApiError } from '../lib/api/data'
+import { ErrorBoundary } from '../components/common/ErrorBoundary'
 // ALG-3472: buildDashboardPath, ROUTES unused after removing Autopilot redirect
 import { CoinflipStrategyCard } from '../components/strategy/CoinflipStrategyCard'
 import { ArmGrid } from '../components/strategy/ArmGrid'
 
 const API_BASE = import.meta.env.VITE_API_BASE || ''
 
-type Scope =
-  | 'all'
-  | 'crypto'
-  | 'stock'
-  | 'commodity'
-  | 'index'
-  | 'forex'
-  | 'pre_ipo'
 type ListMode = 'claw402' | 'pool'
-
-const scopeOptions: Array<{ value: Scope; zh: string; en: string }> = [
-  { value: 'all', zh: 'All Claw402', en: 'All Claw402' },
-  { value: 'stock', zh: 'US Stocks', en: 'US Stocks' },
-  { value: 'crypto', zh: 'Crypto', en: 'Crypto' },
-  { value: 'commodity', zh: 'Commodities', en: 'Commodities' },
-  { value: 'index', zh: 'Indices', en: 'Indices' },
-  { value: 'forex', zh: 'FX', en: 'FX' },
-  { value: 'pre_ipo', zh: 'Pre-IPO', en: 'Pre-IPO' },
-]
-
-const categoryPriority: Record<string, number> = {
-  stock: 1,
-  crypto: 2,
-  commodity: 3,
-  index: 4,
-  forex: 5,
-  pre_ipo: 6,
-}
 
 const timeframeOptions = ['5m', '15m', '30m', '1h', '4h', '1d']
 const barCountOptions = [20, 30, 50]
-const topNOptions = [5, 6, 7, 8, 9, 10]
 const claw402BoardLimit = 30
 const confidenceOptions = [65, 75, 82]
 
@@ -282,109 +251,11 @@ function simplifyConfig(
   }
 }
 
-function normalizeSymbol(symbol: string) {
-  return symbol
-    .trim()
-    .toUpperCase()
-    .replace(/^XYZ:/, '')
-    .replace(/-USDC$/, '')
-}
-
-function signalMarketType(item: VergexSignalItem) {
-  return (
-    item.market_type || (item.category === 'crypto' ? 'core_perp' : 'hip3_perp')
-  )
-}
-
-function strategySymbolForSignal(item: VergexSignalItem) {
-  const symbol = normalizeSymbol(item.symbol)
-  return signalMarketType(item) === 'core_perp' ? symbol : `xyz:${symbol}`
-}
-
-function categoryLabel(category: string | undefined, language: string) {
-  const option = scopeOptions.find((item) => item.value === category)
-  if (!option) return category || 'TradeFi'
-  return text(language, option.zh, option.en)
-}
-
 function profileFromRisk(risk: RiskControlConfig | null | undefined): Profile {
   if (!risk) return 'balanced'
   if (risk.min_confidence >= 80 || risk.max_positions <= 1) return 'careful'
   if (risk.altcoin_max_leverage >= 5 || risk.max_positions >= 3) return 'active'
   return 'balanced'
-}
-
-function formatChange(value?: number) {
-  if (typeof value !== 'number' || Number.isNaN(value)) return ''
-  const sign = value > 0 ? '+' : ''
-  return `${sign}${value.toFixed(2)}%`
-}
-
-function signalBiasInfo(bias: string | undefined) {
-  const normalized = (bias || '').toLowerCase()
-  const bullish = ['bullish', 'long', 'buy', 'open_long'].includes(normalized)
-  const bearish = ['bearish', 'short', 'sell', 'open_short'].includes(
-    normalized
-  )
-  if (bullish) {
-    return {
-      label: 'Long Bias',
-      hint: 'Long bias',
-      classes: 'border-nofx-success/35 bg-nofx-success/10 text-nofx-success',
-      icon: ArrowUpRight,
-    }
-  }
-  if (bearish) {
-    return {
-      label: 'Short Bias',
-      hint: 'Short bias',
-      classes: 'border-nofx-danger/35 bg-nofx-danger/10 text-nofx-danger',
-      icon: ArrowDownRight,
-    }
-  }
-  return {
-    label: 'Neutral',
-    hint: 'Neutral bias',
-    classes:
-      'border-[rgba(25,36,52,0.14)] bg-nofx-bg-deeper text-nofx-text-muted',
-    icon: Target,
-  }
-}
-
-function formatSignalStrength(item: VergexSignalItem) {
-  const parts: string[] = []
-  if (typeof item.score === 'number' && Number.isFinite(item.score)) {
-    const sign = item.score > 0 ? '+' : ''
-    parts.push(`z ${sign}${item.score.toFixed(2)}`)
-  }
-  if (typeof item.confidence === 'number' && Number.isFinite(item.confidence)) {
-    const confidence =
-      item.confidence <= 1 ? item.confidence * 100 : item.confidence
-    if (confidence > 0) {
-      parts.push(`${confidence.toFixed(0)}% conf`)
-    }
-  }
-  return parts.join(' · ') || 'details ready'
-}
-
-function signalSortValue(item: VergexSignalItem) {
-  return categoryPriority[item.category || ''] || 99
-}
-
-function compareSignalItems(a: VergexSignalItem, b: VergexSignalItem) {
-  const categoryDelta = signalSortValue(a) - signalSortValue(b)
-  if (categoryDelta !== 0) return categoryDelta
-  return (
-    (a.rank || Number.MAX_SAFE_INTEGER) - (b.rank || Number.MAX_SAFE_INTEGER)
-  )
-}
-
-function sameSignalItem(a: VergexSignalItem | null, b: VergexSignalItem) {
-  if (!a) return false
-  return (
-    normalizeSymbol(a.symbol) === normalizeSymbol(b.symbol) &&
-    signalMarketType(a) === signalMarketType(b)
-  )
 }
 
 function formatMoney(value: number | undefined) {
@@ -398,407 +269,6 @@ function formatMoney(value: number | undefined) {
   return `${sign}$${abs.toFixed(2)}`
 }
 
-function formatNumber(value: number | undefined, digits = 2) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
-  return value.toFixed(digits)
-}
-
-function formatPrice(value: number | undefined) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
-  return `$${value.toFixed(value >= 100 ? 2 : 4)}`
-}
-
-function directionStyle(direction?: string) {
-  const normalized = (direction || '').toLowerCase()
-  if (normalized === 'bullish') {
-    return {
-      dot: 'bg-nofx-success',
-      text: 'text-nofx-success',
-      chip: 'border-nofx-success/25 bg-nofx-success/10 text-nofx-success',
-      bar: 'bg-nofx-success/70',
-    }
-  }
-  if (normalized === 'bearish') {
-    return {
-      dot: 'bg-nofx-danger',
-      text: 'text-nofx-danger',
-      chip: 'border-nofx-danger/25 bg-nofx-danger/10 text-nofx-danger',
-      bar: 'bg-nofx-danger/70',
-    }
-  }
-  return {
-    dot: 'bg-slate-400',
-    text: 'text-nofx-text-muted',
-    chip: 'border-[rgba(25,36,52,0.14)] bg-nofx-bg-deeper text-nofx-text-muted',
-    bar: 'bg-slate-500/70',
-  }
-}
-
-function DetailMetricCard({
-  label,
-  value,
-  note,
-  tone = 'neutral',
-}: {
-  label: string
-  value: string
-  note?: string
-  tone?: 'neutral' | 'green' | 'red' | 'cyan' | 'gold'
-}) {
-  const toneClass =
-    tone === 'green'
-      ? 'text-nofx-success'
-      : tone === 'red'
-        ? 'text-nofx-danger'
-        : tone === 'cyan'
-          ? 'text-nofx-gold'
-          : tone === 'gold'
-            ? 'text-nofx-gold'
-            : 'text-nofx-text'
-
-  return (
-    <div className="rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg-deeper p-3">
-      <div className="text-xs text-nofx-text-muted">{label}</div>
-      <div className={`mt-2 font-mono text-lg ${toneClass}`}>{value}</div>
-      {note ? (
-        <div className="mt-2 text-xs leading-5 text-nofx-text-muted">
-          {note}
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
-function DirectionChangePanel({
-  current,
-  history,
-}: {
-  current: VergexDirectionCurrentResponse | null
-  history: VergexDirectionHistoryResponse | null
-}) {
-  if (!current && !history) {
-    return (
-      <div className="rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg-deeper p-4 text-sm text-nofx-text-muted">
-        Bull/Bear Radar has not loaded yet.
-      </div>
-    )
-  }
-  const direction = current?.direction || current?.new_bias || 'neutral'
-  const factors = Object.entries(current?.reason || {})
-  return (
-    <section className="overflow-hidden rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg-lighter shadow-lg">
-      <div className="border-b border-[rgba(25,36,52,0.14)] px-5 py-4">
-        <div className="text-base font-semibold text-nofx-text">
-          Bull/Bear Radar
-        </div>
-        <div
-          className={`mt-3 text-3xl font-bold ${directionStyle(direction).text}`}
-        >
-          {signalBiasInfo(direction).label}
-        </div>
-        <div className="mt-2 font-mono text-sm text-nofx-text-muted">
-          mark {formatPrice(current?.mark_price)} · stable since{' '}
-          {current?.stable_since_at
-            ? new Date(current.stable_since_at).toLocaleString()
-            : '—'}
-        </div>
-      </div>
-      {factors.length > 0 ? (
-        <div className="grid gap-3 p-5 md:grid-cols-2 xl:grid-cols-5">
-          {factors.map(([name, value]) => (
-            <DetailMetricCard
-              key={name}
-              label={name.toUpperCase()}
-              value={value}
-              tone="neutral"
-            />
-          ))}
-        </div>
-      ) : null}
-      <div className="border-t border-[rgba(25,36,52,0.14)] p-5">
-        <div className="mb-3 text-sm font-semibold text-nofx-text">
-          Direction changes
-        </div>
-        <div className="space-y-2">
-          {(history?.items || []).slice(0, 10).map((item, index) => (
-            <div
-              key={`${item.occurred_at || index}`}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-nofx-bg-deeper px-3 py-2 text-sm"
-            >
-              <span className="font-mono text-nofx-text">
-                {item.prev_bias || '—'} → {item.new_bias || '—'}
-              </span>
-              <span className="font-mono text-nofx-text-muted">
-                {formatPrice(item.mark_price)} ·{' '}
-                {item.occurred_at
-                  ? new Date(item.occurred_at).toLocaleString()
-                  : '—'}
-              </span>
-            </div>
-          ))}
-          {!history?.items?.length ? (
-            <div className="text-sm text-nofx-text-muted">
-              No direction-change history returned.
-            </div>
-          ) : null}
-        </div>
-      </div>
-    </section>
-  )
-}
-
-function binPrice(bin: VergexHeatmapBin) {
-  if (typeof bin.px === 'number') return bin.px
-  if (
-    typeof bin.bucketStartPrice === 'number' &&
-    typeof bin.bucketEndPrice === 'number'
-  ) {
-    return (bin.bucketStartPrice + bin.bucketEndPrice) / 2
-  }
-  return 0
-}
-
-function binValue(bin: VergexHeatmapBin) {
-  return (
-    Math.abs(bin.longCost || 0) +
-    Math.abs(bin.shortCost || 0) +
-    Math.abs(bin.longLiq || 0) +
-    Math.abs(bin.shortLiq || 0)
-  )
-}
-
-function sideBarWidth(value: number | undefined, maxValue: number) {
-  if (!value || !Number.isFinite(value) || maxValue <= 0) return '0%'
-  return `${Math.max(1.5, Math.min(46, (Math.abs(value) / maxValue) * 46))}%`
-}
-
-function ChartGridLines() {
-  return (
-    <div className="pointer-events-none absolute inset-y-0 left-[92px] right-0">
-      {[12.5, 25, 37.5, 50, 62.5, 75, 87.5].map((left) => (
-        <div
-          key={left}
-          className={`absolute top-0 h-full w-px ${
-            left === 50 ? 'bg-[rgba(25,36,52,0.24)]' : 'bg-nofx-bg-deeper'
-          }`}
-          style={{ left: `${left}%` }}
-        />
-      ))}
-    </div>
-  )
-}
-
-function HeatmapChartRow({
-  bin,
-  maxLeft,
-  maxRight,
-  markPrice,
-}: {
-  bin: VergexHeatmapBin
-  maxLeft: number
-  maxRight: number
-  markPrice?: number
-}) {
-  const price = binPrice(bin)
-  const isCurrent =
-    typeof markPrice === 'number' &&
-    typeof bin.bucketStartPrice === 'number' &&
-    typeof bin.bucketEndPrice === 'number' &&
-    markPrice >= bin.bucketStartPrice &&
-    markPrice <= bin.bucketEndPrice
-
-  return (
-    <div
-      className="relative z-10 grid grid-cols-[78px_minmax(0,1fr)] items-center gap-3"
-      title={[
-        `Price ${formatPrice(price)}`,
-        `Long cost ${formatMoney(bin.longCost)}`,
-        `Short cost ${formatMoney(bin.shortCost)}`,
-        `Long liquidation ${formatMoney(bin.longLiq)}`,
-        `Short liquidation ${formatMoney(bin.shortLiq)}`,
-      ].join(' · ')}
-    >
-      <div
-        className={`text-right font-mono text-xs ${
-          isCurrent ? 'text-nofx-gold' : 'text-nofx-text-muted'
-        }`}
-      >
-        {formatPrice(price)}
-      </div>
-      <div
-        className={`relative h-6 overflow-visible rounded-xs ${
-          isCurrent ? 'bg-nofx-gold/10' : 'bg-nofx-bg-lighter'
-        }`}
-      >
-        {isCurrent ? (
-          <>
-            <div className="absolute inset-x-0 top-1/2 h-px bg-nofx-gold" />
-            <div className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md bg-nofx-gold px-2 py-1 font-mono text-xs font-bold text-nofx-bg">
-              Mark {formatPrice(markPrice)}
-            </div>
-          </>
-        ) : null}
-        <div
-          className="absolute right-1/2 top-[5px] h-2 rounded-l bg-nofx-danger/80"
-          style={{ width: sideBarWidth(bin.shortCost, maxLeft) }}
-        />
-        <div
-          className="absolute left-1/2 top-[5px] h-2 rounded-r bg-nofx-success/80"
-          style={{ width: sideBarWidth(bin.longCost, maxRight) }}
-        />
-        <div
-          className="absolute right-1/2 bottom-[5px] h-2 rounded-l bg-orange-400"
-          style={{ width: sideBarWidth(bin.longLiq, maxLeft) }}
-        />
-        <div
-          className="absolute left-1/2 bottom-[5px] h-2 rounded-r bg-nofx-gold"
-          style={{ width: sideBarWidth(bin.shortLiq, maxRight) }}
-        />
-      </div>
-    </div>
-  )
-}
-
-function CostLiquidationHeatmap({
-  heatmap,
-}: {
-  heatmap: VergexHeatmapResponse | null
-}) {
-  const data = heatmap?.data
-  const bins = (data?.bins || [])
-    .filter((bin) => binValue(bin) > 0)
-    .slice()
-    .sort((a, b) => binPrice(b) - binPrice(a))
-
-  if (!data || bins.length === 0) {
-    return (
-      <div className="rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg-deeper p-4 text-sm text-nofx-text-muted">
-        Cost/liquidation heatmap has not loaded yet.
-      </div>
-    )
-  }
-
-  const maxLeft = Math.max(
-    ...bins.map((bin) =>
-      Math.max(Math.abs(bin.shortCost || 0), Math.abs(bin.longLiq || 0))
-    ),
-    1
-  )
-  const maxRight = Math.max(
-    ...bins.map((bin) =>
-      Math.max(Math.abs(bin.longCost || 0), Math.abs(bin.shortLiq || 0))
-    ),
-    1
-  )
-  const longLiqTotal = bins.reduce((sum, bin) => sum + (bin.longLiq || 0), 0)
-  const shortLiqTotal = bins.reduce((sum, bin) => sum + (bin.shortLiq || 0), 0)
-  const includedCost = data.cost?.includedPositions || data.costAddrs || 0
-  const includedLiq = data.liqAddrs || 0
-
-  return (
-    <section className="overflow-hidden rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg-lighter shadow-lg">
-      <div className="border-b border-[rgba(25,36,52,0.14)] bg-nofx-bg-lighter px-5 py-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div className="text-base font-semibold text-nofx-text">
-              Cost / Liquidation Heatmap
-              <span className="ml-3 text-sm font-normal text-nofx-text-muted">
-                position cost distribution · liquidation clusters
-              </span>
-            </div>
-            <div className="mt-3 flex flex-wrap gap-3 text-sm text-nofx-text-muted">
-              <span>{includedCost.toLocaleString()} cost positions</span>
-              <span>{includedLiq.toLocaleString()} liquidation prices</span>
-              <span>
-                mark{' '}
-                <span className="font-semibold text-nofx-text">
-                  {formatPrice(data.markPrice)}
-                </span>
-              </span>
-            </div>
-            {data.liquidation?.reason ? (
-              <div className="mt-2 text-sm text-nofx-gold">
-                Liquidation prices use latest snapshot; incremental trades can
-                lag.
-              </div>
-            ) : null}
-          </div>
-          <div className="rounded-full bg-nofx-success/10 px-3 py-1 text-xs font-semibold text-nofx-success">
-            live
-          </div>
-        </div>
-      </div>
-
-      <div className="px-5 py-5">
-        <div className="mb-4 flex flex-wrap justify-center gap-4 text-sm text-nofx-text-muted">
-          <span className="inline-flex items-center gap-1">
-            <span className="h-3 w-3 rounded-sm bg-nofx-success/70" />
-            Long cost
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-3 w-3 rounded-sm bg-nofx-danger/70" />
-            Short cost
-          </span>
-          <span className="inline-flex items-center gap-1 text-orange-300">
-            <span className="h-3 w-3 rounded-sm bg-orange-400" />
-            Long liquidation
-          </span>
-          <span className="inline-flex items-center gap-1 text-nofx-gold">
-            <span className="h-3 w-3 rounded-sm bg-nofx-gold" />
-            Short liquidation
-          </span>
-        </div>
-
-        <div className="relative rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg-deeper px-4 py-5">
-          <ChartGridLines />
-          <div className="relative z-10 max-h-[720px] space-y-1 overflow-y-auto pr-2">
-            {bins.map((bin, index) => (
-              <HeatmapChartRow
-                key={`${binPrice(bin)}-${index}`}
-                bin={bin}
-                maxLeft={maxLeft}
-                maxRight={maxRight}
-                markPrice={data.markPrice}
-              />
-            ))}
-          </div>
-          <div className="relative z-10 mt-4 grid grid-cols-[78px_minmax(0,1fr)] items-center gap-3 text-xs text-nofx-text-muted">
-            <div />
-            <div className="grid grid-cols-5 font-mono">
-              <span>{formatMoney(maxLeft)}</span>
-              <span className="text-center">{formatMoney(maxLeft / 2)}</span>
-              <span className="text-center">$0</span>
-              <span className="text-center">{formatMoney(maxRight / 2)}</span>
-              <span className="text-right">{formatMoney(maxRight)}</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-4 grid gap-3 md:grid-cols-3">
-          <DetailMetricCard
-            label="Flush fuel below"
-            value={formatMoney(longLiqTotal)}
-            note="Long liquidations can force sell into downside breaks."
-            tone="red"
-          />
-          <DetailMetricCard
-            label="Squeeze fuel above"
-            value={formatMoney(shortLiqTotal)}
-            note="Short liquidations can force buy into upside breaks."
-            tone="cyan"
-          />
-          <DetailMetricCard
-            label="Bin step"
-            value={formatNumber(data.binStep, 4)}
-            note={`${bins.length} active price bins returned.`}
-            tone="neutral"
-          />
-        </div>
-      </div>
-    </section>
-  )
-}
-
 
 // Truthful strategy list: only engine-managed rows are "running".
 // Backtests are results, drafts are compiled-but-undeployed.
@@ -809,14 +279,14 @@ interface TruthRow {
   kind?: string | null
 }
 
-function StrategyTruthList({
+function StrategyTruthList<T extends TruthRow>({
   strategies,
   selectedId,
   onSelect,
 }: {
-  strategies: TruthRow[]
+  strategies: T[]
   selectedId: string | null
-  onSelect: (s: TruthRow) => void
+  onSelect: (s: T) => void
 }) {
   const seen = new Set<string>()
   const rows = strategies.filter((r) => {
@@ -830,7 +300,7 @@ function StrategyTruthList({
   const drafts = rows.filter(
     (r) => ['studio-draft', 'condition_dsl', 'ai-draft', 'studio-artifact'].includes(r.kind ?? '') && !running.includes(r) && !backtests.includes(r)
   )
-  const card = (strategy: TruthRow, badge: string, badgeCls: string) => (
+  const card = (strategy: T, badge: string, badgeCls: string) => (
     <button
       key={strategy.id}
       type="button"
@@ -876,7 +346,7 @@ function StrategyTruthList({
           )}
         </div>
         <div className="mt-1 px-2 text-[10px] text-nofx-text-muted">
-          Drafts compile on the engine but are not yet wired to the deployment pipeline.
+          Deploy a draft from the Nautilus backtest lab once it is compiled and backtested.
         </div>
       </div>
       <div>
@@ -1122,11 +592,11 @@ function LabMetric({
   )
 }
 
-function LabProvenanceRow({ label, value }: { label: string; value: string }) {
+function LabProvenanceRow({ label, value, testId }: { label: string; value: string; testId?: string }) {
   return (
     <div className="flex gap-3">
       <dt className="w-20 shrink-0 text-nofx-text-muted">{label}</dt>
-      <dd className="min-w-0 break-all text-nofx-text">{value}</dd>
+      <dd className="min-w-0 break-all text-nofx-text" data-testid={testId}>{value}</dd>
     </div>
   )
 }
@@ -1204,6 +674,75 @@ function EquityCurveChart({
   )
 }
 
+function fillTime(trade: StudioTrade) {
+  const ns = Number(trade.event)
+  if (Number.isFinite(ns) && ns > 0) return new Date(ns / 1e6).toISOString().slice(0, 16).replace('T', ' ')
+  return '-'
+}
+
+// ALG-3554: every fill the engine reported, not just the count.
+function LabFills({ trades }: { trades: StudioTrade[] }) {
+  return (
+    <details className="rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg p-3" open={trades.length <= 20}>
+      <summary className="cursor-pointer font-mono text-[11px] tracking-wider text-nofx-text-muted">
+        FILLS ({trades.length})
+      </summary>
+      {trades.length === 0 ? (
+        <p className="mt-2 text-xs text-nofx-text-muted">The engine reported no fills for this run.</p>
+      ) : (
+        <div className="mt-2 max-h-72 overflow-auto">
+          <table className="w-full font-mono text-xs" data-testid="lab-fills">
+            <thead>
+              <tr className="text-left text-nofx-text-muted">
+                <th className="py-1 pr-3 font-normal">Time (UTC)</th>
+                <th className="py-1 pr-3 font-normal">Side</th>
+                <th className="py-1 pr-3 font-normal">Qty</th>
+                <th className="py-1 pr-3 font-normal">Price</th>
+                <th className="py-1 font-normal">Fee</th>
+              </tr>
+            </thead>
+            <tbody>
+              {trades.map((trade, index) => (
+                <tr key={`${trade.order_id ?? trade.event ?? ''}-${index}`} className="border-t border-[rgba(25,36,52,0.08)]">
+                  <td className="py-1 pr-3">{fillTime(trade)}</td>
+                  <td className={`py-1 pr-3 ${trade.side === 'BUY' ? 'text-nofx-success' : 'text-nofx-danger'}`}>
+                    {orDash(trade.side)}
+                  </td>
+                  <td className="py-1 pr-3">{orDash(trade.qty)}</td>
+                  <td className="py-1 pr-3">{orDash(trade.price)}</td>
+                  <td className="py-1">{orDash(trade.fee)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </details>
+  )
+}
+
+/** Deploy needs a deployable artifact for the CURRENT revision and a backtest of that same artifact. */
+export function labDeployGate(
+  compiled: StudioCompileResult | null,
+  result: StudioBacktestResult | null,
+  dirty: boolean
+): { ok: boolean; reason: string } {
+  if (dirty) return { ok: false, reason: 'Unsaved edits: save the revision, then compile and backtest it.' }
+  if (!compiled) return { ok: false, reason: 'Compile the draft first.' }
+  if (!compiled.strategy_id || compiled.deployable === false) {
+    return { ok: false, reason: 'This compiled artifact is not deployable.' }
+  }
+  if (!result) return { ok: false, reason: 'Run a backtest to produce evidence first.' }
+  if (result.artifact?.artifact_hash !== compiled.artifact_hash) {
+    return { ok: false, reason: 'The backtest is for a different revision. Re-run it.' }
+  }
+  if (!result.dataset?.sha256) return { ok: false, reason: 'The backtest has no dataset hash.' }
+  return { ok: true, reason: 'Compiled + backtest evidence present.' }
+}
+
+const deploySymbolFor = (symbol: string) =>
+  symbol.endsWith('.KALSHI') ? `${symbol.slice(0, -'.KALSHI'.length)}/USD.SIM` : symbol
+
 function LabResult({ result }: { result: StudioBacktestResult }) {
   const { metrics, dataset } = result
   const startEquity = Number(metrics.starting_equity)
@@ -1233,8 +772,8 @@ function LabResult({ result }: { result: StudioBacktestResult }) {
         </div>
         <dl className="grid grid-cols-1 gap-x-6 gap-y-2 font-mono text-xs md:grid-cols-2">
           <LabProvenanceRow label="run" value={result.id} />
-          <LabProvenanceRow label="dataset" value={orDash(dataset.id)} />
-          <LabProvenanceRow label="sha256" value={orDash(dataset.sha256)} />
+          <LabProvenanceRow label="dataset" value={orDash(dataset.id)} testId="prov-dataset" />
+          <LabProvenanceRow label="sha256" value={orDash(dataset.sha256)} testId="prov-sha256" />
           <LabProvenanceRow label="rows" value={orDash(dataset.rows)} />
           <LabProvenanceRow
             label="range"
@@ -1245,19 +784,27 @@ function LabResult({ result }: { result: StudioBacktestResult }) {
           <LabProvenanceRow label="executor" value={orDash(result.executor)} />
         </dl>
       </div>
+      <LabFills trades={Array.isArray(result.trades) ? result.trades : []} />
     </div>
   )
 }
 
-function NautilusBacktestLab() {
+export function NautilusBacktestLab() {
   const [step, setStep] = useState<LabStep>('template')
   const [form, setForm] = useState<LabForm>(labTemplates[0].form)
   const [draft, setDraft] = useState<StudioStrategyRow | null>(null)
+  // Form as last saved to the draft; differs from `form` while edits are unsaved.
+  const [savedForm, setSavedForm] = useState<LabForm | null>(null)
+  const [notice, setNotice] = useState('')
+  const [accounts, setAccounts] = useState<StudioAccount[]>([])
+  const [accountId, setAccountId] = useState('')
+  const [deploySymbol, setDeploySymbol] = useState('')
+  const [deployment, setDeployment] = useState<StudioDeployment | null>(null)
   const [compiled, setCompiled] = useState<StudioCompileResult | null>(null)
   const [snapshots, setSnapshots] = useState<StudioSnapshot[]>([])
   const [snapshotKey, setSnapshotKey] = useState('')
   const [result, setResult] = useState<StudioBacktestResult | null>(null)
-  const [busy, setBusy] = useState<'' | 'prepare' | 'backtest'>('')
+  const [busy, setBusy] = useState<'' | 'prepare' | 'revise' | 'backtest' | 'deploy'>('')
   const [error, setError] = useState('')
   const [startedAt, setStartedAt] = useState(0)
   const [now, setNow] = useState(0)
@@ -1269,6 +816,27 @@ function NautilusBacktestLab() {
     return () => window.clearInterval(timer)
   }, [busy])
 
+  useEffect(() => {
+    let live = true
+    api
+      .getStudioAccounts()
+      .then((rows) => {
+        if (!live) return
+        setAccounts(rows)
+        const paper = rows.find((a) => a.mode === 'paper') ?? rows[0]
+        if (paper) setAccountId(paper.id)
+      })
+      .catch(() => {
+        if (live) setAccounts([])
+      })
+    return () => {
+      live = false
+    }
+  }, [])
+
+  const dirty = draft !== null && savedForm !== null && JSON.stringify(form) !== JSON.stringify(savedForm)
+  const gate = labDeployGate(compiled, result, dirty)
+
   const elapsedSeconds =
     busy === 'backtest' ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0
 
@@ -1277,6 +845,9 @@ function NautilusBacktestLab() {
 
   const resetResults = () => {
     setDraft(null)
+    setSavedForm(null)
+    setNotice('')
+    setDeployment(null)
     setCompiled(null)
     setSnapshots([])
     setSnapshotKey('')
@@ -1291,6 +862,72 @@ function NautilusBacktestLab() {
     Number.isFinite(form.entryValue) &&
     Number.isFinite(form.exitValue)
 
+  const compileAndLoadSnapshots = async (row: StudioStrategyRow) => {
+    setCompiled(await api.compileStudioStrategy(row.id))
+    const found = await api.getStudioSnapshots(row.id)
+    return found
+  }
+
+  const pickSnapshot = (found: StudioSnapshot[]) => {
+    setSnapshots(found)
+    const laneDataset = LANE_DATASET[form.cadence]
+    const matched = laneDataset ? found.find((s) => String(s.dataset) === laneDataset) : undefined
+    const chosen = matched ?? found[0]
+    setSnapshotKey(chosen ? snapshotId(chosen) : '')
+  }
+
+  // ALG-3554: PATCH a new revision of the open draft (409 when the revision is stale),
+  // then recompile it so compile status and the deploy gate track the new revision.
+  const saveRevision = async () => {
+    if (!draft || busy) return
+    setBusy('revise')
+    setError('')
+    setNotice('')
+    try {
+      const updated = await api.reviseStudioStrategy(draft.id, draft.revision, buildStudioDraft(form))
+      setDraft(updated)
+      setSavedForm(form)
+      setCompiled(null)
+      setResult(null)
+      setDeployment(null)
+      setStep('run')
+      pickSnapshot(await compileAndLoadSnapshots(updated))
+      setNotice(`Saved revision ${updated.revision} and recompiled it.`)
+    } catch (err) {
+      if (err instanceof StudioApiError && err.status === 409) {
+        setError(`Stale revision (409): ${err.message}`)
+      } else {
+        setError(errorMessage(err))
+      }
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const deploy = async () => {
+    if (!gate.ok || !compiled?.strategy_id || !draft || busy) return
+    if (!accountId) {
+      setError('Pick an account to deploy to.')
+      return
+    }
+    setBusy('deploy')
+    setError('')
+    try {
+      const dep = await api.createStudioDeployment({
+        strategy_id: compiled.strategy_id,
+        account_id: accountId,
+        symbol: deploySymbol.trim() || deploySymbolFor(form.symbol),
+        max_order_value: draft.draft.risk.max_order_value,
+        max_daily_loss: draft.draft.risk.max_daily_loss,
+      })
+      setDeployment(dep)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy('')
+    }
+  }
+
   const prepareDraft = async () => {
     if (busy) return
     resetResults()
@@ -1299,6 +936,8 @@ function NautilusBacktestLab() {
     try {
       const created = await api.createStudioStrategy(buildStudioDraft(form))
       setDraft(created)
+      setSavedForm(form)
+      setDeploySymbol(deploySymbolFor(form.symbol))
       setCompiled(await api.compileStudioStrategy(created.id))
       const found = await api.getStudioSnapshots(created.id)
       setSnapshots(found)
@@ -1325,7 +964,9 @@ function NautilusBacktestLab() {
     setNow(began)
     setBusy('backtest')
     setError('')
+    setNotice('')
     setResult(null)
+    setDeployment(null)
     try {
       setResult(await api.runStudioBacktest(draft.id, snapshotKey))
     } catch (err) {
@@ -1364,8 +1005,14 @@ function NautilusBacktestLab() {
       </ol>
 
       {error ? (
-        <div className="mb-4 rounded-lg border border-nofx-danger/30 bg-nofx-danger/10 px-3 py-2 text-sm text-nofx-danger">
+        <div data-testid="lab-error" className="mb-4 rounded-lg border border-nofx-danger/30 bg-nofx-danger/10 px-3 py-2 text-sm text-nofx-danger">
           {error}
+        </div>
+      ) : null}
+
+      {notice ? (
+        <div data-testid="lab-notice" className="mb-4 rounded-lg border border-nofx-success/30 bg-nofx-success/10 px-3 py-2 text-sm text-nofx-success">
+          {notice}
         </div>
       ) : null}
 
@@ -1558,8 +1205,25 @@ function NautilusBacktestLab() {
             ) : (
               <Sparkles className="h-4 w-4" />
             )}
-            Create draft and compile
+            {draft ? 'Create a new draft and compile' : 'Create draft and compile'}
           </button>
+          {draft ? (
+            <button
+              type="button"
+              onClick={saveRevision}
+              disabled={!formValid || !dirty || busy !== ''}
+              className="ml-3 inline-flex items-center gap-2 rounded-lg border border-nofx-gold px-3 py-2 text-sm font-semibold text-nofx-text disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {busy === 'revise' ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              Save revision {draft.revision + 1}
+            </button>
+          ) : null}
+          {draft ? (
+            <p className="text-xs text-nofx-text-muted">
+              Editing draft {draft.id.slice(0, 8)} at revision {draft.revision}
+              {dirty ? ' · unsaved edits' : ' · no changes yet'}.
+            </p>
+          ) : null}
         </div>
       ) : null}
 
@@ -1576,8 +1240,13 @@ function NautilusBacktestLab() {
             <div className="grid gap-3 md:grid-cols-2">
               <div className="rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg p-3 text-xs">
                 <div className="text-nofx-text-muted">Draft</div>
-                <div className="mt-1 font-mono text-nofx-text">
+                <div className="mt-1 font-mono text-nofx-text" data-testid="lab-draft">
                   {draft.name} · id {draft.id} · rev {draft.revision}
+                </div>
+                <div className="mt-2 text-nofx-text-muted">Compile status</div>
+                <div className="mt-1 font-mono text-nofx-text" data-testid="lab-compile-status">
+                  compiled · {compiled.implementation}
+                  {compiled.deployable === false ? ' · not deployable' : ' · deployable'}
                 </div>
                 <div className="mt-2 text-nofx-text-muted">Artifact</div>
                 <div className="mt-1 break-all font-mono text-nofx-text">
@@ -1638,6 +1307,58 @@ function NautilusBacktestLab() {
           ) : null}
 
           {result ? <LabResult result={result} /> : null}
+
+          {draft && compiled ? (
+            <div className="rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg p-3">
+              <div className="mb-2 font-mono text-[11px] tracking-wider text-nofx-text-muted">
+                DEPLOY (PAPER)
+              </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                <LabField label="Account">
+                  <select
+                    value={accountId}
+                    onChange={(event) => setAccountId(event.target.value)}
+                    className={labInputClass}
+                    aria-label="Deploy account"
+                  >
+                    {accounts.length === 0 ? <option value="">No accounts</option> : null}
+                    {accounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.label} ({account.mode})
+                      </option>
+                    ))}
+                  </select>
+                </LabField>
+                <LabField label="Deploy symbol">
+                  <input
+                    value={deploySymbol}
+                    onChange={(event) => setDeploySymbol(event.target.value)}
+                    className={labInputClass}
+                    aria-label="Deploy symbol"
+                  />
+                </LabField>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  data-testid="lab-deploy"
+                  onClick={deploy}
+                  disabled={!gate.ok || busy !== '' || deployment !== null}
+                  className="rounded-lg bg-nofx-text px-3 py-2 text-sm font-semibold text-nofx-bg disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {busy === 'deploy' ? 'Deploying…' : 'Deploy'}
+                </button>
+                <span
+                  data-testid="lab-deploy-gate"
+                  className={`text-xs ${gate.ok ? 'text-nofx-success' : 'text-nofx-text-muted'}`}
+                >
+                  {deployment
+                    ? `Deployed ${deployment.id.slice(0, 8)} · ${deployment.status} · ${deployment.symbol}`
+                    : gate.reason}
+                </span>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </section>
@@ -1657,73 +1378,22 @@ export function StrategyStudioPage() {
   const [editingConfig, setEditingConfig] = useState<StrategyConfig | null>(
     null
   )
-  const [symbols, setSymbols] = useState<MarketSymbol[]>([])
-  const [signals, setSignals] = useState<VergexSignalItem[]>([])
-  const [detailSignal, setDetailSignal] = useState<VergexSignalItem | null>(
-    null
-  )
-  const [directionCurrent, setDirectionCurrent] =
-    useState<VergexDirectionCurrentResponse | null>(null)
-  const [directionHistory, setDirectionHistory] =
-    useState<VergexDirectionHistoryResponse | null>(null)
-  const [heatmap, setHeatmap] = useState<VergexHeatmapResponse | null>(null)
+  const [, setSymbols] = useState<MarketSymbol[]>([])
+  const [, setSignals] = useState<VergexSignalItem[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [symbolsLoading, setSymbolsLoading] = useState(false)
-  const [symbolsError, setSymbolsError] = useState('')
-  const [signalsLoading, setSignalsLoading] = useState(false)
-  const [signalsError, setSignalsError] = useState('')
-  const [detailLoading, setDetailLoading] = useState(false)
-  const [detailError, setDetailError] = useState('')
-  const [detailLiqBand, setDetailLiqBand] = useState('15')
-  const [listMode, setListMode] = useState<ListMode>('claw402')
+  const [, setSymbolsLoading] = useState(false)
+  const [, setSymbolsError] = useState('')
+  const [, setSignalsLoading] = useState(false)
+  const [, setSignalsError] = useState('')
+  const [, setListMode] = useState<ListMode>('claw402')
   const [hasChanges, setHasChanges] = useState(false)
 
   const aiConfig = editingConfig?.ai_config || null
   const coinSource = aiConfig?.coin_source
   const indicators = aiConfig?.indicators
   const risk = aiConfig?.risk_control
-  const selectedSymbols = coinSource?.static_coins || []
-  const scope = 'all' as Scope
   const activeProfile = profileFromRisk(risk)
-
-  const signalMap = useMemo(() => {
-    const map = new Map<string, VergexSignalItem>()
-    for (const item of signals) {
-      map.set(normalizeSymbol(item.symbol), item)
-    }
-    return map
-  }, [signals])
-
-  const visibleSymbols = useMemo(() => {
-    const tradefi = symbols.filter((item) => item.category !== 'crypto')
-    const scoped =
-      scope === 'all'
-        ? tradefi
-        : tradefi.filter((item) => item.category === scope)
-    return [...scoped].sort((a, b) => {
-      const aSignal = signalMap.get(normalizeSymbol(a.symbol))
-      const bSignal = signalMap.get(normalizeSymbol(b.symbol))
-      const aRank = aSignal?.rank || Number.MAX_SAFE_INTEGER
-      const bRank = bSignal?.rank || Number.MAX_SAFE_INTEGER
-      if (aRank !== bRank) return aRank - bRank
-      return (b.volume_24h || 0) - (a.volume_24h || 0)
-    })
-  }, [scope, signalMap, symbols])
-
-  const visibleSignalItems = useMemo(() => {
-    const scoped =
-      scope === 'all'
-        ? signals
-        : signals.filter((item) => item.category === scope)
-    return scoped.slice().sort(compareSignalItems)
-  }, [scope, signals])
-
-  const selectedSet = useMemo(
-    () => new Set(selectedSymbols.map(normalizeSymbol)),
-    [selectedSymbols]
-  )
-
   const loadStrategies = useCallback(
     async (preferredStrategyId?: string) => {
       if (!token) return
@@ -1785,78 +1455,6 @@ export function StrategyStudioPage() {
     }
   }, [token])
 
-  const loadSignalDetail = useCallback(
-    async (item: VergexSignalItem, bandOverride?: string) => {
-      if (!token) return
-      const nextBand =
-        bandOverride || detailLiqBand || coinSource?.vergex_liq_band || '15'
-      const params = {
-        marketType: signalMarketType(item),
-        symbol: strategySymbolForSignal(item),
-        chain: 'mainnet',
-        liqBand: nextBand,
-      }
-
-      setDetailLiqBand(nextBand)
-      setDetailSignal(item)
-      setDirectionCurrent(null)
-      setDirectionHistory(null)
-      setHeatmap(null)
-      setDetailError('')
-      setDetailLoading(true)
-
-      window.requestAnimationFrame(() => {
-        document
-          .getElementById('claw402-detail-panel')
-          ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      })
-
-      const [currentResult, historyResult, heatmapResult] =
-        await Promise.allSettled([
-          api.getVergexDirectionChangeCurrent(item.symbol),
-          api.getVergexDirectionChangeHistory(item.symbol, 'all', 1, 20),
-          api.getVergexCostLiquidationHeatmap(params),
-        ])
-
-      const errors: string[] = []
-      if (currentResult.status === 'fulfilled') {
-        setDirectionCurrent(currentResult.value)
-      } else {
-        errors.push(
-          `Current direction: ${
-            currentResult.reason instanceof Error
-              ? currentResult.reason.message
-              : 'unavailable'
-          }`
-        )
-      }
-
-      if (historyResult.status === 'fulfilled') {
-        setDirectionHistory(historyResult.value)
-      } else {
-        errors.push(
-          `Direction history: ${historyResult.reason instanceof Error ? historyResult.reason.message : 'unavailable'}`
-        )
-      }
-
-      if (heatmapResult.status === 'fulfilled') {
-        setHeatmap(heatmapResult.value)
-      } else {
-        errors.push(
-          `Heatmap: ${
-            heatmapResult.reason instanceof Error
-              ? heatmapResult.reason.message
-              : 'unavailable'
-          }`
-        )
-      }
-
-      setDetailError(errors.join(' · '))
-      setDetailLoading(false)
-    },
-    [coinSource?.vergex_liq_band, detailLiqBand, token]
-  )
-
   useEffect(() => {
     void loadStrategies()
     void loadSymbols()
@@ -1876,15 +1474,6 @@ export function StrategyStudioPage() {
       }
     })
     setHasChanges(true)
-  }
-
-  const patchCoinSource = (patch: Partial<CoinSourceConfig>) => {
-    patchAI({
-      coin_source: defaultCoinSource({
-        ...coinSource,
-        ...patch,
-      }),
-    })
   }
 
   const patchIndicators = (patch: Partial<IndicatorConfig>) => {
@@ -1995,30 +1584,6 @@ export function StrategyStudioPage() {
         err instanceof Error ? err.message : 'Failed to delete strategy'
       )
     }
-  }
-
-  const toggleSymbol = (symbol: string) => {
-    const normalized = normalizeSymbol(symbol)
-    const next = selectedSet.has(normalized)
-      ? selectedSymbols.filter((item) => normalizeSymbol(item) !== normalized)
-      : [...selectedSymbols, symbol].slice(0, 10)
-    const nextLimit =
-      next.length > 0
-        ? Math.min(next.length, 10)
-        : Math.min(Math.max(coinSource?.vergex_limit || 5, 5), 10)
-    patchCoinSource({
-      static_coins: next,
-      vergex_limit: nextLimit,
-      vergex_market_type: 'all',
-    })
-  }
-
-  const setScope = (nextScope: Scope) => {
-    patchCoinSource({
-      hyper_rank_category: nextScope,
-      static_coins: [],
-      vergex_market_type: 'all',
-    })
   }
 
   const setTimeframe = (timeframe: string) => {
@@ -2173,7 +1738,9 @@ export function StrategyStudioPage() {
               token={token}
               onError={(msg) => notify.error(msg)}
             />
-            <NautilusBacktestLab />
+            <ErrorBoundary label="Nautilus backtest lab">
+              <NautilusBacktestLab />
+            </ErrorBoundary>
           </div>
           {selectedStrategy && aiConfig && coinSource && indicators && risk ? (
             <div className="mx-auto max-w-7xl space-y-4 mt-6">

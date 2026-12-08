@@ -76,7 +76,7 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
 
   const traderHistories = useMemo(() => {
     if (!allTraderHistories) {
-      return traders.map(() => ({ data: undefined }))
+      return traders.map((t) => ({ traderId: t.trader_id as string | undefined, data: undefined as any }))
     }
     // The leaderboard re-sorts every 15s; histories were fetched in the order at
     // fetch time. Re-align by trader_id so lines are never attributed to the
@@ -85,7 +85,7 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
       const h = (allTraderHistories as { traderId: string; data: any }[]).find(
         (x) => x.traderId === t.trader_id
       )
-      return { data: h?.data }
+      return { traderId: t.trader_id as string | undefined, data: h?.data }
     })
   }, [allTraderHistories, traders])
 
