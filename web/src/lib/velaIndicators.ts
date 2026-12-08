@@ -181,6 +181,10 @@ export function registerAlgoBotsIndicators() {
           read(inputs)
           compute()
         },
+        // no timers or fetches to free: compute() is pure over ctx bars
+        suspend: () => {},
+        resume: compute,
+        stop: () => {},
       }
     },
   })

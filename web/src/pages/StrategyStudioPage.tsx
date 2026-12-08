@@ -1,15 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 // ALG-3472: useNavigate unused after removing Autopilot redirect
 import {
-  ArrowDownRight,
-  ArrowUpRight,
   Check,
   Loader2,
-  RefreshCw,
   Save,
   Shield,
   Sparkles,
-  Target,
   Trash2,
 } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
@@ -26,14 +22,6 @@ import type {
   StrategyConfig,
 } from '../types'
 // ALG-3472: launchAutopilot disabled — calls upstream backends we don't run
-import type {
-  MarketSymbol,
-  VergexHeatmapBin,
-  VergexHeatmapResponse,
-  VergexSignalItem,
-  VergexDirectionCurrentResponse,
-  VergexDirectionHistoryResponse,
-} from '../lib/api/data'
 // ALG-3472: buildDashboardPath, ROUTES unused after removing Autopilot redirect
 import { CoinflipStrategyCard } from '../components/strategy/CoinflipStrategyCard'
 import { ArmGrid } from '../components/strategy/ArmGrid'
@@ -42,39 +30,8 @@ import { ErrorBoundary } from '../components/common/ErrorBoundary'
 
 const API_BASE = import.meta.env.VITE_API_BASE || ''
 
-type Scope =
-  | 'all'
-  | 'crypto'
-  | 'stock'
-  | 'commodity'
-  | 'index'
-  | 'forex'
-  | 'pre_ipo'
-type ListMode = 'claw402' | 'pool'
-
-const scopeOptions: Array<{ value: Scope; zh: string; en: string }> = [
-  { value: 'all', zh: 'All Claw402', en: 'All Claw402' },
-  { value: 'stock', zh: 'US Stocks', en: 'US Stocks' },
-  { value: 'crypto', zh: 'Crypto', en: 'Crypto' },
-  { value: 'commodity', zh: 'Commodities', en: 'Commodities' },
-  { value: 'index', zh: 'Indices', en: 'Indices' },
-  { value: 'forex', zh: 'FX', en: 'FX' },
-  { value: 'pre_ipo', zh: 'Pre-IPO', en: 'Pre-IPO' },
-]
-
-const categoryPriority: Record<string, number> = {
-  stock: 1,
-  crypto: 2,
-  commodity: 3,
-  index: 4,
-  forex: 5,
-  pre_ipo: 6,
-}
-
 const timeframeOptions = ['5m', '15m', '30m', '1h', '4h', '1d']
 const barCountOptions = [20, 30, 50]
-const topNOptions = [5, 6, 7, 8, 9, 10]
-const claw402BoardLimit = 30
 const confidenceOptions = [65, 75, 82]
 
 const text = (language: string, zh: string, en: string) =>
@@ -275,521 +232,11 @@ function simplifyConfig(
   }
 }
 
-function normalizeSymbol(symbol: string) {
-  return symbol
-    .trim()
-    .toUpperCase()
-    .replace(/^XYZ:/, '')
-    .replace(/-USDC$/, '')
-}
-
-function signalMarketType(item: VergexSignalItem) {
-  return (
-    item.market_type || (item.category === 'crypto' ? 'core_perp' : 'hip3_perp')
-  )
-}
-
-function strategySymbolForSignal(item: VergexSignalItem) {
-  const symbol = normalizeSymbol(item.symbol)
-  return signalMarketType(item) === 'core_perp' ? symbol : `xyz:${symbol}`
-}
-
-function categoryLabel(category: string | undefined, language: string) {
-  const option = scopeOptions.find((item) => item.value === category)
-  if (!option) return category || 'TradeFi'
-  return text(language, option.zh, option.en)
-}
-
 function profileFromRisk(risk: RiskControlConfig | null | undefined): Profile {
   if (!risk) return 'balanced'
   if (risk.min_confidence >= 80 || risk.max_positions <= 1) return 'careful'
   if (risk.altcoin_max_leverage >= 5 || risk.max_positions >= 3) return 'active'
   return 'balanced'
-}
-
-function formatChange(value?: number) {
-  if (typeof value !== 'number' || Number.isNaN(value)) return ''
-  const sign = value > 0 ? '+' : ''
-  return `${sign}${value.toFixed(2)}%`
-}
-
-function signalBiasInfo(bias: string | undefined) {
-  const normalized = (bias || '').toLowerCase()
-  const bullish = ['bullish', 'long', 'buy', 'open_long'].includes(normalized)
-  const bearish = ['bearish', 'short', 'sell', 'open_short'].includes(
-    normalized
-  )
-  if (bullish) {
-    return {
-      label: 'Long Bias',
-      hint: 'Long bias',
-      classes: 'border-nofx-success/35 bg-nofx-success/10 text-nofx-success',
-      icon: ArrowUpRight,
-    }
-  }
-  if (bearish) {
-    return {
-      label: 'Short Bias',
-      hint: 'Short bias',
-      classes: 'border-nofx-danger/35 bg-nofx-danger/10 text-nofx-danger',
-      icon: ArrowDownRight,
-    }
-  }
-  return {
-    label: 'Neutral',
-    hint: 'Neutral bias',
-    classes:
-      'border-[rgba(25,36,52,0.14)] bg-nofx-bg-deeper text-nofx-text-muted',
-    icon: Target,
-  }
-}
-
-function formatSignalStrength(item: VergexSignalItem) {
-  const parts: string[] = []
-  if (typeof item.score === 'number' && Number.isFinite(item.score)) {
-    const sign = item.score > 0 ? '+' : ''
-    parts.push(`z ${sign}${item.score.toFixed(2)}`)
-  }
-  if (typeof item.confidence === 'number' && Number.isFinite(item.confidence)) {
-    const confidence =
-      item.confidence <= 1 ? item.confidence * 100 : item.confidence
-    if (confidence > 0) {
-      parts.push(`${confidence.toFixed(0)}% conf`)
-    }
-  }
-  return parts.join(' · ') || 'details ready'
-}
-
-function signalSortValue(item: VergexSignalItem) {
-  return categoryPriority[item.category || ''] || 99
-}
-
-function compareSignalItems(a: VergexSignalItem, b: VergexSignalItem) {
-  const categoryDelta = signalSortValue(a) - signalSortValue(b)
-  if (categoryDelta !== 0) return categoryDelta
-  return (
-    (a.rank || Number.MAX_SAFE_INTEGER) - (b.rank || Number.MAX_SAFE_INTEGER)
-  )
-}
-
-function sameSignalItem(a: VergexSignalItem | null, b: VergexSignalItem) {
-  if (!a) return false
-  return (
-    normalizeSymbol(a.symbol) === normalizeSymbol(b.symbol) &&
-    signalMarketType(a) === signalMarketType(b)
-  )
-}
-
-function formatMoney(value: number | undefined) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
-  const sign = value < 0 ? '-' : ''
-  const abs = Math.abs(value)
-  if (abs >= 1_000_000_000)
-    return `${sign}$${(abs / 1_000_000_000).toFixed(2)}B`
-  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(2)}M`
-  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(2)}K`
-  return `${sign}$${abs.toFixed(2)}`
-}
-
-function formatNumber(value: number | undefined, digits = 2) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
-  return value.toFixed(digits)
-}
-
-function formatPrice(value: number | undefined) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
-  return `$${value.toFixed(value >= 100 ? 2 : 4)}`
-}
-
-function directionStyle(direction?: string) {
-  const normalized = (direction || '').toLowerCase()
-  if (normalized === 'bullish') {
-    return {
-      dot: 'bg-nofx-success',
-      text: 'text-nofx-success',
-      chip: 'border-nofx-success/25 bg-nofx-success/10 text-nofx-success',
-      bar: 'bg-nofx-success/70',
-    }
-  }
-  if (normalized === 'bearish') {
-    return {
-      dot: 'bg-nofx-danger',
-      text: 'text-nofx-danger',
-      chip: 'border-nofx-danger/25 bg-nofx-danger/10 text-nofx-danger',
-      bar: 'bg-nofx-danger/70',
-    }
-  }
-  return {
-    dot: 'bg-slate-400',
-    text: 'text-nofx-text-muted',
-    chip: 'border-[rgba(25,36,52,0.14)] bg-nofx-bg-deeper text-nofx-text-muted',
-    bar: 'bg-slate-500/70',
-  }
-}
-
-function DetailMetricCard({
-  label,
-  value,
-  note,
-  tone = 'neutral',
-}: {
-  label: string
-  value: string
-  note?: string
-  tone?: 'neutral' | 'green' | 'red' | 'cyan' | 'gold'
-}) {
-  const toneClass =
-    tone === 'green'
-      ? 'text-nofx-success'
-      : tone === 'red'
-        ? 'text-nofx-danger'
-        : tone === 'cyan'
-          ? 'text-nofx-gold'
-          : tone === 'gold'
-            ? 'text-nofx-gold'
-            : 'text-nofx-text'
-
-  return (
-    <div className="rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg-deeper p-3">
-      <div className="text-xs text-nofx-text-muted">{label}</div>
-      <div className={`mt-2 font-mono text-lg ${toneClass}`}>{value}</div>
-      {note ? (
-        <div className="mt-2 text-xs leading-5 text-nofx-text-muted">
-          {note}
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
-function DirectionChangePanel({
-  current,
-  history,
-}: {
-  current: VergexDirectionCurrentResponse | null
-  history: VergexDirectionHistoryResponse | null
-}) {
-  if (!current && !history) {
-    return (
-      <div className="rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg-deeper p-4 text-sm text-nofx-text-muted">
-        Bull/Bear Radar has not loaded yet.
-      </div>
-    )
-  }
-  const direction = current?.direction || current?.new_bias || 'neutral'
-  const factors = Object.entries(current?.reason || {})
-  return (
-    <section className="overflow-hidden rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg-lighter shadow-lg">
-      <div className="border-b border-[rgba(25,36,52,0.14)] px-5 py-4">
-        <div className="text-base font-semibold text-nofx-text">
-          Bull/Bear Radar
-        </div>
-        <div
-          className={`mt-3 text-3xl font-bold ${directionStyle(direction).text}`}
-        >
-          {signalBiasInfo(direction).label}
-        </div>
-        <div className="mt-2 font-mono text-sm text-nofx-text-muted">
-          mark {formatPrice(current?.mark_price)} · stable since{' '}
-          {current?.stable_since_at
-            ? new Date(current.stable_since_at).toLocaleString()
-            : '—'}
-        </div>
-      </div>
-      {factors.length > 0 ? (
-        <div className="grid gap-3 p-5 md:grid-cols-2 xl:grid-cols-5">
-          {factors.map(([name, value]) => (
-            <DetailMetricCard
-              key={name}
-              label={name.toUpperCase()}
-              value={value}
-              tone="neutral"
-            />
-          ))}
-        </div>
-      ) : null}
-      <div className="border-t border-[rgba(25,36,52,0.14)] p-5">
-        <div className="mb-3 text-sm font-semibold text-nofx-text">
-          Direction changes
-        </div>
-        <div className="space-y-2">
-          {(history?.items || []).slice(0, 10).map((item, index) => (
-            <div
-              key={`${item.occurred_at || index}`}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-nofx-bg-deeper px-3 py-2 text-sm"
-            >
-              <span className="font-mono text-nofx-text">
-                {item.prev_bias || '—'} → {item.new_bias || '—'}
-              </span>
-              <span className="font-mono text-nofx-text-muted">
-                {formatPrice(item.mark_price)} ·{' '}
-                {item.occurred_at
-                  ? new Date(item.occurred_at).toLocaleString()
-                  : '—'}
-              </span>
-            </div>
-          ))}
-          {!history?.items?.length ? (
-            <div className="text-sm text-nofx-text-muted">
-              No direction-change history returned.
-            </div>
-          ) : null}
-        </div>
-      </div>
-    </section>
-  )
-}
-
-function binPrice(bin: VergexHeatmapBin) {
-  if (typeof bin.px === 'number') return bin.px
-  if (
-    typeof bin.bucketStartPrice === 'number' &&
-    typeof bin.bucketEndPrice === 'number'
-  ) {
-    return (bin.bucketStartPrice + bin.bucketEndPrice) / 2
-  }
-  return 0
-}
-
-function binValue(bin: VergexHeatmapBin) {
-  return (
-    Math.abs(bin.longCost || 0) +
-    Math.abs(bin.shortCost || 0) +
-    Math.abs(bin.longLiq || 0) +
-    Math.abs(bin.shortLiq || 0)
-  )
-}
-
-function sideBarWidth(value: number | undefined, maxValue: number) {
-  if (!value || !Number.isFinite(value) || maxValue <= 0) return '0%'
-  return `${Math.max(1.5, Math.min(46, (Math.abs(value) / maxValue) * 46))}%`
-}
-
-function ChartGridLines() {
-  return (
-    <div className="pointer-events-none absolute inset-y-0 left-[92px] right-0">
-      {[12.5, 25, 37.5, 50, 62.5, 75, 87.5].map((left) => (
-        <div
-          key={left}
-          className={`absolute top-0 h-full w-px ${
-            left === 50 ? 'bg-[rgba(25,36,52,0.24)]' : 'bg-nofx-bg-deeper'
-          }`}
-          style={{ left: `${left}%` }}
-        />
-      ))}
-    </div>
-  )
-}
-
-function HeatmapChartRow({
-  bin,
-  maxLeft,
-  maxRight,
-  markPrice,
-}: {
-  bin: VergexHeatmapBin
-  maxLeft: number
-  maxRight: number
-  markPrice?: number
-}) {
-  const price = binPrice(bin)
-  const isCurrent =
-    typeof markPrice === 'number' &&
-    typeof bin.bucketStartPrice === 'number' &&
-    typeof bin.bucketEndPrice === 'number' &&
-    markPrice >= bin.bucketStartPrice &&
-    markPrice <= bin.bucketEndPrice
-
-  return (
-    <div
-      className="relative z-10 grid grid-cols-[78px_minmax(0,1fr)] items-center gap-3"
-      title={[
-        `Price ${formatPrice(price)}`,
-        `Long cost ${formatMoney(bin.longCost)}`,
-        `Short cost ${formatMoney(bin.shortCost)}`,
-        `Long liquidation ${formatMoney(bin.longLiq)}`,
-        `Short liquidation ${formatMoney(bin.shortLiq)}`,
-      ].join(' · ')}
-    >
-      <div
-        className={`text-right font-mono text-xs ${
-          isCurrent ? 'text-nofx-gold' : 'text-nofx-text-muted'
-        }`}
-      >
-        {formatPrice(price)}
-      </div>
-      <div
-        className={`relative h-6 overflow-visible rounded-xs ${
-          isCurrent ? 'bg-nofx-gold/10' : 'bg-nofx-bg-lighter'
-        }`}
-      >
-        {isCurrent ? (
-          <>
-            <div className="absolute inset-x-0 top-1/2 h-px bg-nofx-gold" />
-            <div className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md bg-nofx-gold px-2 py-1 font-mono text-xs font-bold text-nofx-bg">
-              Mark {formatPrice(markPrice)}
-            </div>
-          </>
-        ) : null}
-        <div
-          className="absolute right-1/2 top-[5px] h-2 rounded-l bg-nofx-danger/80"
-          style={{ width: sideBarWidth(bin.shortCost, maxLeft) }}
-        />
-        <div
-          className="absolute left-1/2 top-[5px] h-2 rounded-r bg-nofx-success/80"
-          style={{ width: sideBarWidth(bin.longCost, maxRight) }}
-        />
-        <div
-          className="absolute right-1/2 bottom-[5px] h-2 rounded-l bg-orange-400"
-          style={{ width: sideBarWidth(bin.longLiq, maxLeft) }}
-        />
-        <div
-          className="absolute left-1/2 bottom-[5px] h-2 rounded-r bg-nofx-gold"
-          style={{ width: sideBarWidth(bin.shortLiq, maxRight) }}
-        />
-      </div>
-    </div>
-  )
-}
-
-function CostLiquidationHeatmap({
-  heatmap,
-}: {
-  heatmap: VergexHeatmapResponse | null
-}) {
-  const data = heatmap?.data
-  const bins = (data?.bins || [])
-    .filter((bin) => binValue(bin) > 0)
-    .slice()
-    .sort((a, b) => binPrice(b) - binPrice(a))
-
-  if (!data || bins.length === 0) {
-    return (
-      <div className="rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg-deeper p-4 text-sm text-nofx-text-muted">
-        Cost/liquidation heatmap has not loaded yet.
-      </div>
-    )
-  }
-
-  const maxLeft = Math.max(
-    ...bins.map((bin) =>
-      Math.max(Math.abs(bin.shortCost || 0), Math.abs(bin.longLiq || 0))
-    ),
-    1
-  )
-  const maxRight = Math.max(
-    ...bins.map((bin) =>
-      Math.max(Math.abs(bin.longCost || 0), Math.abs(bin.shortLiq || 0))
-    ),
-    1
-  )
-  const longLiqTotal = bins.reduce((sum, bin) => sum + (bin.longLiq || 0), 0)
-  const shortLiqTotal = bins.reduce((sum, bin) => sum + (bin.shortLiq || 0), 0)
-  const includedCost = data.cost?.includedPositions || data.costAddrs || 0
-  const includedLiq = data.liqAddrs || 0
-
-  return (
-    <section className="overflow-hidden rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg-lighter shadow-lg">
-      <div className="border-b border-[rgba(25,36,52,0.14)] bg-nofx-bg-lighter px-5 py-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div className="text-base font-semibold text-nofx-text">
-              Cost / Liquidation Heatmap
-              <span className="ml-3 text-sm font-normal text-nofx-text-muted">
-                position cost distribution · liquidation clusters
-              </span>
-            </div>
-            <div className="mt-3 flex flex-wrap gap-3 text-sm text-nofx-text-muted">
-              <span>{includedCost.toLocaleString()} cost positions</span>
-              <span>{includedLiq.toLocaleString()} liquidation prices</span>
-              <span>
-                mark{' '}
-                <span className="font-semibold text-nofx-text">
-                  {formatPrice(data.markPrice)}
-                </span>
-              </span>
-            </div>
-            {data.liquidation?.reason ? (
-              <div className="mt-2 text-sm text-nofx-gold">
-                Liquidation prices use latest snapshot; incremental trades can
-                lag.
-              </div>
-            ) : null}
-          </div>
-          <div className="rounded-full bg-nofx-success/10 px-3 py-1 text-xs font-semibold text-nofx-success">
-            live
-          </div>
-        </div>
-      </div>
-
-      <div className="px-5 py-5">
-        <div className="mb-4 flex flex-wrap justify-center gap-4 text-sm text-nofx-text-muted">
-          <span className="inline-flex items-center gap-1">
-            <span className="h-3 w-3 rounded-sm bg-nofx-success/70" />
-            Long cost
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-3 w-3 rounded-sm bg-nofx-danger/70" />
-            Short cost
-          </span>
-          <span className="inline-flex items-center gap-1 text-orange-300">
-            <span className="h-3 w-3 rounded-sm bg-orange-400" />
-            Long liquidation
-          </span>
-          <span className="inline-flex items-center gap-1 text-nofx-gold">
-            <span className="h-3 w-3 rounded-sm bg-nofx-gold" />
-            Short liquidation
-          </span>
-        </div>
-
-        <div className="relative rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg-deeper px-4 py-5">
-          <ChartGridLines />
-          <div className="relative z-10 max-h-[720px] space-y-1 overflow-y-auto pr-2">
-            {bins.map((bin, index) => (
-              <HeatmapChartRow
-                key={`${binPrice(bin)}-${index}`}
-                bin={bin}
-                maxLeft={maxLeft}
-                maxRight={maxRight}
-                markPrice={data.markPrice}
-              />
-            ))}
-          </div>
-          <div className="relative z-10 mt-4 grid grid-cols-[78px_minmax(0,1fr)] items-center gap-3 text-xs text-nofx-text-muted">
-            <div />
-            <div className="grid grid-cols-5 font-mono">
-              <span>{formatMoney(maxLeft)}</span>
-              <span className="text-center">{formatMoney(maxLeft / 2)}</span>
-              <span className="text-center">$0</span>
-              <span className="text-center">{formatMoney(maxRight / 2)}</span>
-              <span className="text-right">{formatMoney(maxRight)}</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-4 grid gap-3 md:grid-cols-3">
-          <DetailMetricCard
-            label="Flush fuel below"
-            value={formatMoney(longLiqTotal)}
-            note="Long liquidations can force sell into downside breaks."
-            tone="red"
-          />
-          <DetailMetricCard
-            label="Squeeze fuel above"
-            value={formatMoney(shortLiqTotal)}
-            note="Short liquidations can force buy into upside breaks."
-            tone="cyan"
-          />
-          <DetailMetricCard
-            label="Bin step"
-            value={formatNumber(data.binStep, 4)}
-            note={`${bins.length} active price bins returned.`}
-            tone="neutral"
-          />
-        </div>
-      </div>
-    </section>
-  )
 }
 
 
@@ -802,14 +249,16 @@ interface TruthRow {
   kind?: string | null
 }
 
-function StrategyTruthList({
+// Generic so onSelect hands back the caller's own row type (Strategy), not the
+// narrowed TruthRow view.
+function StrategyTruthList<T extends TruthRow>({
   strategies,
   selectedId,
   onSelect,
 }: {
-  strategies: TruthRow[]
+  strategies: T[]
   selectedId: string | null
-  onSelect: (s: TruthRow) => void
+  onSelect: (s: T) => void
 }) {
   const seen = new Set<string>()
   const rows = strategies.filter((r) => {
@@ -823,7 +272,7 @@ function StrategyTruthList({
   const drafts = rows.filter(
     (r) => ['studio-draft', 'condition_dsl', 'ai-draft', 'studio-artifact'].includes(r.kind ?? '') && !running.includes(r) && !backtests.includes(r)
   )
-  const card = (strategy: TruthRow, badge: string, badgeCls: string) => (
+  const card = (strategy: T, badge: string, badgeCls: string) => (
     <button
       key={strategy.id}
       type="button"
@@ -930,72 +379,15 @@ export function StrategyStudioPage() {
   const [editingConfig, setEditingConfig] = useState<StrategyConfig | null>(
     null
   )
-  const [symbols, setSymbols] = useState<MarketSymbol[]>([])
-  const [signals, setSignals] = useState<VergexSignalItem[]>([])
-  const [detailSignal, setDetailSignal] = useState<VergexSignalItem | null>(
-    null
-  )
-  const [directionCurrent, setDirectionCurrent] =
-    useState<VergexDirectionCurrentResponse | null>(null)
-  const [directionHistory, setDirectionHistory] =
-    useState<VergexDirectionHistoryResponse | null>(null)
-  const [heatmap, setHeatmap] = useState<VergexHeatmapResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [symbolsLoading, setSymbolsLoading] = useState(false)
-  const [symbolsError, setSymbolsError] = useState('')
-  const [signalsLoading, setSignalsLoading] = useState(false)
-  const [signalsError, setSignalsError] = useState('')
-  const [detailLoading, setDetailLoading] = useState(false)
-  const [detailError, setDetailError] = useState('')
-  const [detailLiqBand, setDetailLiqBand] = useState('15')
-  const [listMode, setListMode] = useState<ListMode>('claw402')
   const [hasChanges, setHasChanges] = useState(false)
 
   const aiConfig = editingConfig?.ai_config || null
   const coinSource = aiConfig?.coin_source
   const indicators = aiConfig?.indicators
   const risk = aiConfig?.risk_control
-  const selectedSymbols = coinSource?.static_coins || []
-  const scope = 'all' as Scope
   const activeProfile = profileFromRisk(risk)
-
-  const signalMap = useMemo(() => {
-    const map = new Map<string, VergexSignalItem>()
-    for (const item of signals) {
-      map.set(normalizeSymbol(item.symbol), item)
-    }
-    return map
-  }, [signals])
-
-  const visibleSymbols = useMemo(() => {
-    const tradefi = symbols.filter((item) => item.category !== 'crypto')
-    const scoped =
-      scope === 'all'
-        ? tradefi
-        : tradefi.filter((item) => item.category === scope)
-    return [...scoped].sort((a, b) => {
-      const aSignal = signalMap.get(normalizeSymbol(a.symbol))
-      const bSignal = signalMap.get(normalizeSymbol(b.symbol))
-      const aRank = aSignal?.rank || Number.MAX_SAFE_INTEGER
-      const bRank = bSignal?.rank || Number.MAX_SAFE_INTEGER
-      if (aRank !== bRank) return aRank - bRank
-      return (b.volume_24h || 0) - (a.volume_24h || 0)
-    })
-  }, [scope, signalMap, symbols])
-
-  const visibleSignalItems = useMemo(() => {
-    const scoped =
-      scope === 'all'
-        ? signals
-        : signals.filter((item) => item.category === scope)
-    return scoped.slice().sort(compareSignalItems)
-  }, [scope, signals])
-
-  const selectedSet = useMemo(
-    () => new Set(selectedSymbols.map(normalizeSymbol)),
-    [selectedSymbols]
-  )
 
   const loadStrategies = useCallback(
     async (preferredStrategyId?: string) => {
@@ -1025,116 +417,9 @@ export function StrategyStudioPage() {
     [token]
   )
 
-  const loadSymbols = useCallback(async () => {
-    setSymbolsLoading(true)
-    setSymbolsError('')
-    try {
-      const result = await api.getSymbols('hyperliquid-xyz')
-      setSymbols(result.symbols || [])
-    } catch (err) {
-      setSymbolsError(
-        err instanceof Error ? err.message : 'Symbol list unavailable'
-      )
-    } finally {
-      setSymbolsLoading(false)
-    }
-  }, [])
-
-  const loadSignals = useCallback(async () => {
-    if (!token) return
-    setSignalsLoading(true)
-    setSignalsError('')
-    try {
-      const result =
-        await api.getVergexDirectionChangeLeaderboard(claw402BoardLimit)
-      setSignals(result.items || [])
-      setListMode('claw402')
-    } catch (err) {
-      setSignalsError(
-        err instanceof Error ? err.message : 'Claw402.ai board unavailable'
-      )
-    } finally {
-      setSignalsLoading(false)
-    }
-  }, [token])
-
-  const loadSignalDetail = useCallback(
-    async (item: VergexSignalItem, bandOverride?: string) => {
-      if (!token) return
-      const nextBand =
-        bandOverride || detailLiqBand || coinSource?.vergex_liq_band || '15'
-      const params = {
-        marketType: signalMarketType(item),
-        symbol: strategySymbolForSignal(item),
-        chain: 'mainnet',
-        liqBand: nextBand,
-      }
-
-      setDetailLiqBand(nextBand)
-      setDetailSignal(item)
-      setDirectionCurrent(null)
-      setDirectionHistory(null)
-      setHeatmap(null)
-      setDetailError('')
-      setDetailLoading(true)
-
-      window.requestAnimationFrame(() => {
-        document
-          .getElementById('claw402-detail-panel')
-          ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      })
-
-      const [currentResult, historyResult, heatmapResult] =
-        await Promise.allSettled([
-          api.getVergexDirectionChangeCurrent(item.symbol),
-          api.getVergexDirectionChangeHistory(item.symbol, 'all', 1, 20),
-          api.getVergexCostLiquidationHeatmap(params),
-        ])
-
-      const errors: string[] = []
-      if (currentResult.status === 'fulfilled') {
-        setDirectionCurrent(currentResult.value)
-      } else {
-        errors.push(
-          `Current direction: ${
-            currentResult.reason instanceof Error
-              ? currentResult.reason.message
-              : 'unavailable'
-          }`
-        )
-      }
-
-      if (historyResult.status === 'fulfilled') {
-        setDirectionHistory(historyResult.value)
-      } else {
-        errors.push(
-          `Direction history: ${historyResult.reason instanceof Error ? historyResult.reason.message : 'unavailable'}`
-        )
-      }
-
-      if (heatmapResult.status === 'fulfilled') {
-        setHeatmap(heatmapResult.value)
-      } else {
-        errors.push(
-          `Heatmap: ${
-            heatmapResult.reason instanceof Error
-              ? heatmapResult.reason.message
-              : 'unavailable'
-          }`
-        )
-      }
-
-      setDetailError(errors.join(' · '))
-      setDetailLoading(false)
-    },
-    [coinSource?.vergex_liq_band, detailLiqBand, token]
-  )
-
   useEffect(() => {
     void loadStrategies()
-    void loadSymbols()
-    void loadSignals()
-  }, [loadStrategies, loadSymbols, loadSignals])
+  }, [loadStrategies])
 
   const patchAI = (patch: Partial<AIStrategyConfig>) => {
     setEditingConfig((prev) => {
@@ -1149,15 +434,6 @@ export function StrategyStudioPage() {
       }
     })
     setHasChanges(true)
-  }
-
-  const patchCoinSource = (patch: Partial<CoinSourceConfig>) => {
-    patchAI({
-      coin_source: defaultCoinSource({
-        ...coinSource,
-        ...patch,
-      }),
-    })
   }
 
   const patchIndicators = (patch: Partial<IndicatorConfig>) => {
@@ -1268,30 +544,6 @@ export function StrategyStudioPage() {
         err instanceof Error ? err.message : 'Failed to delete strategy'
       )
     }
-  }
-
-  const toggleSymbol = (symbol: string) => {
-    const normalized = normalizeSymbol(symbol)
-    const next = selectedSet.has(normalized)
-      ? selectedSymbols.filter((item) => normalizeSymbol(item) !== normalized)
-      : [...selectedSymbols, symbol].slice(0, 10)
-    const nextLimit =
-      next.length > 0
-        ? Math.min(next.length, 10)
-        : Math.min(Math.max(coinSource?.vergex_limit || 5, 5), 10)
-    patchCoinSource({
-      static_coins: next,
-      vergex_limit: nextLimit,
-      vergex_market_type: 'all',
-    })
-  }
-
-  const setScope = (nextScope: Scope) => {
-    patchCoinSource({
-      hyper_rank_category: nextScope,
-      static_coins: [],
-      vergex_market_type: 'all',
-    })
   }
 
   const setTimeframe = (timeframe: string) => {
