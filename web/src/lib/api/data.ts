@@ -9,6 +9,7 @@ import type {
   PositionHistoryResponse,
 } from '../../types'
 import { API_BASE, httpClient } from './helpers'
+import type { ApiResponse } from '../httpClient'
 
 export interface Kline {
   openTime: number
@@ -332,6 +333,126 @@ function vergexDetailQuery(params: VergexDetailRequest) {
   return query.toString()
 }
 
+// Nautilus studio (same-origin /api/studio/*). Shapes follow the verified
+// StudioDraftV1 schema and live responses; see StrategyStudioPage's lab.
+export type StudioIndicatorKind = 'rsi' | 'sma'
+export type StudioCadence = '1m' | '5m' | '15m' | '1d'
+export type StudioCrossOp = 'crosses_below' | 'crosses_above'
+
+export interface StudioRule {
+  left: { indicator: StudioIndicatorKind; params: { period: number } }
+  op: StudioCrossOp
+  right: { value: number }
+}
+
+export interface StudioDraftV1 {
+  schema_version: 1
+  name: string
+  universe: {
+    asset_class: 'equity' | 'prediction'
+    symbols: string[]
+    datafeed: string
+  }
+  signals: {
+    cadence: StudioCadence
+    bars: number
+    indicators: Array<{ kind: StudioIndicatorKind; period: number }>
+    entry: { all: StudioRule[] }
+    exit: { all: StudioRule[] }
+  }
+  decision: {
+    mode: 'deterministic'
+    custom_prompt: null
+    prompt_sections: null
+    min_confidence: number
+  }
+  risk: {
+    max_positions: number
+    max_order_value: string
+    max_daily_loss: string
+    max_gross_exposure: string
+  }
+  baseline: null
+}
+
+export interface StudioStrategyRow {
+  id: string
+  name: string
+  revision: number
+  draft: StudioDraftV1
+  artifacts: unknown[]
+  backtests: unknown[]
+  created_at: string
+}
+
+// Verified live (200): compile returns artifact fields at the TOP level.
+export interface StudioCompileResult {
+  artifact_hash: string
+  compiler_version: string
+  source_schema_version: number
+  implementation: string
+  nautilus: {
+    instrument_ids: string[]
+    params: Record<string, unknown>
+    risk_envelope: Record<string, unknown>
+  }
+}
+
+export interface StudioSnapshot {
+  // No `id` in the live payload; catalog_path IS the snapshot id (verified).
+  id?: string
+  catalog_path: string
+  dataset: string
+  instrument_id: string
+  event_start: string
+  event_end: string
+  engine_events: number
+}
+
+export interface StudioBacktestResult {
+  id: string
+  // Verified live (201, binance-btc5m run): decimal values are STRINGS;
+  // there is no pnl_pct / max_drawdown_pct / days — the UI computes them.
+  metrics: {
+    intervals: number
+    filled: number
+    blocked: number
+    starting_equity: string
+    ending_equity: string
+    pnl: string
+    fees: string
+    max_drawdown: string
+  }
+  equity_curve: Array<{ ts: number; event: string; equity: string }>
+  dataset: {
+    id: string
+    sha256: string
+    rows: number
+    instrument_id?: string
+    start?: string
+    end?: string
+  }
+  risk_envelope: Record<string, unknown>
+  executor: string
+  engine?: string
+  params?: Record<string, unknown>
+}
+
+// httpClient only reads `error`/`message`; studio routes answer with FastAPI-style `detail`.
+function studioError(result: ApiResponse<unknown>, fallback: string): Error {
+  const detail = result.errorData?.detail
+  if (typeof detail === 'string' && detail) return new Error(detail)
+  if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+    const field = (detail as { field?: string }).field
+    const message = (detail as { message?: string }).message
+    if (message) return new Error(field ? `${field}: ${message}` : message)
+  }
+  if (Array.isArray(detail) && detail.length) {
+    return new Error(detail.map((item) => item?.msg ?? '').filter(Boolean).join('; '))
+  }
+  return new Error(result.message || fallback)
+}
+
 export const dataApi = {
   async getSymbols(exchange = 'hyperliquid-xyz'): Promise<SymbolListResponse> {
     const result = await httpClient.get<SymbolListResponse>(
@@ -643,6 +764,46 @@ export const dataApi = {
       { silent }
     )
     if (!result.success) throw new Error('Failed to fetch position history')
+    return result.data!
+  },
+
+  async createStudioStrategy(draft: StudioDraftV1): Promise<StudioStrategyRow> {
+    const result = await httpClient.post<StudioStrategyRow>(
+      `${API_BASE}/studio/strategies`,
+      draft
+    )
+    if (!result.success) throw studioError(result, 'Failed to create studio draft')
+    return result.data!
+  },
+
+  async compileStudioStrategy(strategyId: string): Promise<StudioCompileResult> {
+    const result = await httpClient.post<StudioCompileResult>(
+      `${API_BASE}/studio/strategies/${strategyId}/compile`,
+      {}
+    )
+    if (!result.success) throw studioError(result, 'Failed to compile studio draft')
+    return result.data!
+  },
+
+  async getStudioSnapshots(strategyId: string): Promise<StudioSnapshot[]> {
+    const result = await httpClient.get<{ snapshots: StudioSnapshot[] }>(
+      `${API_BASE}/studio/strategies/${strategyId}/snapshots`
+    )
+    if (!result.success) throw studioError(result, 'Failed to fetch studio snapshots')
+    const snapshots = result.data?.snapshots
+    return Array.isArray(snapshots) ? snapshots : []
+  },
+
+  async runStudioBacktest(
+    strategyId: string,
+    snapshotId: string
+  ): Promise<StudioBacktestResult> {
+    // Backtests can run for minutes; timeout 0 disables axios's 30s cap for this call only.
+    const result = await httpClient.request<StudioBacktestResult>(
+      `${API_BASE}/studio/strategies/${strategyId}/backtest`,
+      { method: 'POST', data: { snapshot_id: snapshotId }, timeout: 0 }
+    )
+    if (!result.success) throw studioError(result, 'Studio backtest failed')
     return result.data!
   },
 }

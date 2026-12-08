@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 // ALG-3472: useNavigate unused after removing Autopilot redirect
 import {
   ArrowDownRight,
   ArrowUpRight,
   Check,
   Loader2,
+  Play,
   RefreshCw,
   Save,
   Shield,
@@ -33,6 +34,14 @@ import type {
   VergexSignalItem,
   VergexDirectionCurrentResponse,
   VergexDirectionHistoryResponse,
+  StudioBacktestResult,
+  StudioCadence,
+  StudioCompileResult,
+  StudioCrossOp,
+  StudioDraftV1,
+  StudioIndicatorKind,
+  StudioSnapshot,
+  StudioStrategyRow,
 } from '../lib/api/data'
 // ALG-3472: buildDashboardPath, ROUTES unused after removing Autopilot redirect
 import { CoinflipStrategyCard } from '../components/strategy/CoinflipStrategyCard'
@@ -915,6 +924,726 @@ function StrategyStatusStrip({ strategies }: { strategies: { name: string; kind?
   )
 }
 
+type LabTemplateId = 'rsi-reversal' | 'sma-trend-cross' | 'rsi-momentum'
+type LabStep = 'template' | 'edit' | 'run'
+
+interface LabForm {
+  name: string
+  symbol: string
+  cadence: StudioCadence
+  bars: number
+  indicator: StudioIndicatorKind
+  period: number
+  entryOp: StudioCrossOp
+  entryValue: number
+  exitOp: StudioCrossOp
+  exitValue: number
+  maxPositions: number
+  maxOrderValue: string
+  maxDailyLoss: string
+  maxGrossExposure: string
+}
+
+// Verified live 2026-12-08: datafeed must be one of ibkr|kalshi|pmus|sim.
+// OHLC backtest lanes: 5m->binance-btc5m, 15m->massive-btc15m (KXBTC15M.KALSHI),
+// 1d->openbb-spy-daily (SPY.NYSE). VOO/QQQ 1m snapshots exist but the OHLC
+// executor does not support them yet — the engine refuses with an explicit error.
+const labSymbols = ['SPY.NYSE', 'VOO.NYSE', 'QQQ.NASDAQ', 'KXBTC15M.KALSHI']
+const labCadences: StudioCadence[] = ['1m', '5m', '15m', '1d']
+const LANE_DATASET: Partial<Record<StudioCadence, string>> = {
+  '5m': 'binance-btc5m',
+  '15m': 'massive-btc15m',
+  '1d': 'openbb-spy-daily',
+}
+const labCrossOps: StudioCrossOp[] = ['crosses_below', 'crosses_above']
+const labSteps: Array<{ id: LabStep; label: string }> = [
+  { id: 'template', label: '1 · Template' },
+  { id: 'edit', label: '2 · Edit' },
+  { id: 'run', label: '3 · Draft, compile, backtest' },
+]
+const labRiskDefaults = {
+  maxPositions: 1,
+  maxOrderValue: '500.00',
+  maxDailyLoss: '100.00',
+  maxGrossExposure: '500.00',
+}
+const labInputClass =
+  'w-full rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg px-3 py-2 text-sm text-nofx-text'
+const labPanelClass =
+  'rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg-lighter p-4'
+
+const labTemplates: Array<{
+  id: LabTemplateId
+  title: string
+  summary: string
+  form: LabForm
+}> = [
+  {
+    id: 'rsi-reversal',
+    title: 'RSI reversal',
+    summary: 'Enter when RSI(14) crosses below 30, exit when it crosses above 60.',
+    form: {
+      ...labRiskDefaults,
+      name: 'RSI reversal',
+      symbol: 'VOO.NYSE',
+      cadence: '5m',
+      bars: 200,
+      indicator: 'rsi',
+      period: 14,
+      entryOp: 'crosses_below',
+      entryValue: 30,
+      exitOp: 'crosses_above',
+      exitValue: 60,
+    },
+  },
+  {
+    id: 'sma-trend-cross',
+    title: 'SMA trend cross',
+    summary:
+      'Enter when SMA(20) crosses above 500, exit when it crosses below. Set the level near the current price.',
+    form: {
+      ...labRiskDefaults,
+      name: 'SMA trend cross',
+      symbol: 'QQQ.NASDAQ',
+      cadence: '15m',
+      bars: 200,
+      indicator: 'sma',
+      period: 20,
+      entryOp: 'crosses_above',
+      entryValue: 500,
+      exitOp: 'crosses_below',
+      exitValue: 500,
+    },
+  },
+  {
+    id: 'rsi-momentum',
+    title: 'RSI momentum',
+    summary: 'Enter when RSI(14) crosses above 55, exit when it crosses below 45.',
+    form: {
+      ...labRiskDefaults,
+      name: 'RSI momentum',
+      symbol: 'QQQ.NASDAQ',
+      cadence: '5m',
+      bars: 200,
+      indicator: 'rsi',
+      period: 14,
+      entryOp: 'crosses_above',
+      entryValue: 55,
+      exitOp: 'crosses_below',
+      exitValue: 45,
+    },
+  },
+]
+
+function buildStudioDraft(form: LabForm): StudioDraftV1 {
+  // Entry and exit share one indicator; the draft schema has no second indicator on the right side.
+  const left = { indicator: form.indicator, params: { period: form.period } }
+  return {
+    schema_version: 1,
+    name: form.name.trim() || 'Nautilus lab draft',
+    universe: {
+      asset_class: form.symbol.endsWith('.KALSHI') ? 'prediction' : 'equity',
+      symbols: [form.symbol],
+      datafeed: form.symbol.endsWith('.KALSHI') ? 'kalshi' : 'ibkr',
+    },
+    signals: {
+      cadence: form.cadence,
+      bars: form.bars,
+      indicators: [{ kind: form.indicator, period: form.period }],
+      entry: { all: [{ left, op: form.entryOp, right: { value: form.entryValue } }] },
+      exit: { all: [{ left, op: form.exitOp, right: { value: form.exitValue } }] },
+    },
+    decision: {
+      mode: 'deterministic',
+      custom_prompt: null,
+      prompt_sections: null,
+      min_confidence: 0,
+    },
+    risk: {
+      max_positions: form.maxPositions,
+      max_order_value: form.maxOrderValue,
+      max_daily_loss: form.maxDailyLoss,
+      max_gross_exposure: form.maxGrossExposure,
+    },
+    baseline: null,
+  }
+}
+
+// Verified snapshot rows carry no id; catalog_path is assumed to be the snapshot_id until confirmed.
+const snapshotId = (snapshot: StudioSnapshot) => snapshot.id ?? snapshot.catalog_path
+
+const errorMessage = (error: unknown) =>
+  error instanceof Error ? error.message : String(error)
+
+const orDash = (value: unknown) =>
+  value === null || value === undefined || value === '' ? '-' : String(value)
+
+const formatPercent = (value: number | undefined) =>
+  typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(2)}%` : '-'
+
+const toneFor = (value: number | undefined) =>
+  typeof value !== 'number' || !Number.isFinite(value)
+    ? undefined
+    : value >= 0
+      ? 'up'
+      : 'down'
+
+function formatElapsed(seconds: number) {
+  const minutes = Math.floor(seconds / 60)
+  const rest = String(seconds % 60).padStart(2, '0')
+  return minutes > 0 ? `${minutes}m ${rest}s` : `${seconds}s`
+}
+
+function LabField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="space-y-2">
+      <span className="text-xs text-nofx-text-muted">{label}</span>
+      {children}
+    </label>
+  )
+}
+
+function LabMetric({
+  label,
+  value,
+  tone,
+}: {
+  label: string
+  value: string
+  tone?: 'up' | 'down'
+}) {
+  const toneClass =
+    tone === 'up' ? 'text-nofx-success' : tone === 'down' ? 'text-nofx-danger' : 'text-nofx-text'
+  return (
+    <div className="rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg px-3 py-2">
+      <div className="text-xs text-nofx-text-muted">{label}</div>
+      <div className={`mt-1 font-mono text-base ${toneClass}`}>{value}</div>
+    </div>
+  )
+}
+
+function LabProvenanceRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex gap-3">
+      <dt className="w-20 shrink-0 text-nofx-text-muted">{label}</dt>
+      <dd className="min-w-0 break-all text-nofx-text">{value}</dd>
+    </div>
+  )
+}
+
+function EquityCurveChart({
+  curve,
+  startingEquity,
+}: {
+  curve: Array<[string, number]>
+  startingEquity: number
+}) {
+  const points = curve.filter(([, value]) => Number.isFinite(value))
+  if (points.length < 2) {
+    return (
+      <div className="py-8 text-center text-sm text-nofx-text-muted">
+        Not enough points to draw an equity curve.
+      </div>
+    )
+  }
+
+  const width = 640
+  const height = 200
+  const pad = 8
+  const values = points.map(([, value]) => value)
+  const low = Math.min(...values)
+  const high = Math.max(...values)
+  const span = high - low || 1
+  const x = (index: number) => pad + (index / (points.length - 1)) * (width - pad * 2)
+  const y = (value: number) => pad + (1 - (value - low) / span) * (height - pad * 2)
+  const line = points
+    .map(([, value], index) => `${x(index).toFixed(1)},${y(value).toFixed(1)}`)
+    .join(' ')
+  const up = values[values.length - 1] >= values[0]
+  const baselineY =
+    Number.isFinite(startingEquity) && startingEquity >= low && startingEquity <= high
+      ? y(startingEquity)
+      : null
+
+  return (
+    <div>
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="h-52 w-full"
+        role="img"
+        aria-label="Equity curve"
+      >
+        {baselineY !== null ? (
+          <line
+            x1={pad}
+            x2={width - pad}
+            y1={baselineY}
+            y2={baselineY}
+            stroke="currentColor"
+            strokeDasharray="4 4"
+            className="text-nofx-text-muted/50"
+          />
+        ) : null}
+        <polyline
+          points={line}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinejoin="round"
+          className={up ? 'text-nofx-success' : 'text-nofx-danger'}
+        />
+      </svg>
+      <div className="mt-1 flex justify-between font-mono text-xs text-nofx-text-muted">
+        <span>{points[0][0]}</span>
+        <span>
+          high {formatMoney(high)} · low {formatMoney(low)}
+        </span>
+        <span>{points[points.length - 1][0]}</span>
+      </div>
+    </div>
+  )
+}
+
+function LabResult({ result }: { result: StudioBacktestResult }) {
+  const { metrics, dataset } = result
+  const startEquity = Number(metrics.starting_equity)
+  const endEquity = Number(metrics.ending_equity)
+  const pnl = Number(metrics.pnl)
+  const pnlPct = startEquity ? (pnl / startEquity) * 100 : undefined
+  const curve = (result.equity_curve || []).map(
+    (p) =>
+      [new Date(p.ts * 1000).toISOString().slice(0, 10), Number(p.equity)] as [string, number]
+  )
+  return (
+    <div className="space-y-4">
+      <EquityCurveChart curve={curve} startingEquity={startEquity} />
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <LabMetric label="Start equity" value={formatMoney(startEquity)} />
+        <LabMetric label="End equity" value={formatMoney(endEquity)} />
+        <LabMetric label="PnL" value={formatMoney(pnl)} tone={toneFor(pnl)} />
+        <LabMetric label="PnL %" value={formatPercent(pnlPct)} tone={toneFor(pnlPct)} />
+        <LabMetric label="Max drawdown" value={formatMoney(Number(metrics.max_drawdown))} />
+        <LabMetric label="Fees" value={formatMoney(Number(metrics.fees))} />
+        <LabMetric label="Fills" value={orDash(metrics.filled)} />
+        <LabMetric label="Intervals" value={orDash(metrics.intervals)} />
+      </div>
+      <div className="rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg p-3">
+        <div className="mb-2 font-mono text-[11px] tracking-wider text-nofx-text-muted">
+          PROVENANCE
+        </div>
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-2 font-mono text-xs md:grid-cols-2">
+          <LabProvenanceRow label="run" value={result.id} />
+          <LabProvenanceRow label="dataset" value={orDash(dataset.id)} />
+          <LabProvenanceRow label="sha256" value={orDash(dataset.sha256)} />
+          <LabProvenanceRow label="rows" value={orDash(dataset.rows)} />
+          <LabProvenanceRow
+            label="range"
+            value={curve.length ? `${curve[0][0]} → ${curve[curve.length - 1][0]}` : '—'}
+          />
+          <LabProvenanceRow label="instrument" value={orDash(dataset.instrument_id)} />
+          <LabProvenanceRow label="lane" value={orDash(result.params?.lane)} />
+          <LabProvenanceRow label="executor" value={orDash(result.executor)} />
+        </dl>
+      </div>
+    </div>
+  )
+}
+
+function NautilusBacktestLab() {
+  const [step, setStep] = useState<LabStep>('template')
+  const [form, setForm] = useState<LabForm>(labTemplates[0].form)
+  const [draft, setDraft] = useState<StudioStrategyRow | null>(null)
+  const [compiled, setCompiled] = useState<StudioCompileResult | null>(null)
+  const [snapshots, setSnapshots] = useState<StudioSnapshot[]>([])
+  const [snapshotKey, setSnapshotKey] = useState('')
+  const [result, setResult] = useState<StudioBacktestResult | null>(null)
+  const [busy, setBusy] = useState<'' | 'prepare' | 'backtest'>('')
+  const [error, setError] = useState('')
+  const [startedAt, setStartedAt] = useState(0)
+  const [now, setNow] = useState(0)
+
+  // Ticks only while a backtest is in flight; the request itself is not tied to this render.
+  useEffect(() => {
+    if (busy !== 'backtest') return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [busy])
+
+  const elapsedSeconds =
+    busy === 'backtest' ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0
+
+  const patch = (changes: Partial<LabForm>) =>
+    setForm((prev) => ({ ...prev, ...changes }))
+
+  const resetResults = () => {
+    setDraft(null)
+    setCompiled(null)
+    setSnapshots([])
+    setSnapshotKey('')
+    setResult(null)
+    setError('')
+  }
+
+  const formValid =
+    form.bars > 0 &&
+    form.period > 0 &&
+    form.maxPositions > 0 &&
+    Number.isFinite(form.entryValue) &&
+    Number.isFinite(form.exitValue)
+
+  const prepareDraft = async () => {
+    if (busy) return
+    resetResults()
+    setBusy('prepare')
+    setStep('run')
+    try {
+      const created = await api.createStudioStrategy(buildStudioDraft(form))
+      setDraft(created)
+      setCompiled(await api.compileStudioStrategy(created.id))
+      const found = await api.getStudioSnapshots(created.id)
+      setSnapshots(found)
+      // Prefer the snapshot matching this cadence's replay lane; the engine
+      // refuses mismatches, so a wrong auto-pick guarantees a 422.
+      const laneDataset = LANE_DATASET[form.cadence]
+      const matched = laneDataset
+        ? found.find((s) => String(s.dataset) === laneDataset)
+        : undefined
+      const chosen = matched ?? found[0]
+      setSnapshotKey(chosen ? snapshotId(chosen) : '')
+    } catch (err) {
+      setError(errorMessage(err))
+      setStep('edit')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const runBacktest = async () => {
+    if (!draft || !snapshotKey || busy) return
+    const began = Date.now()
+    setStartedAt(began)
+    setNow(began)
+    setBusy('backtest')
+    setError('')
+    setResult(null)
+    try {
+      setResult(await api.runStudioBacktest(draft.id, snapshotKey))
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return (
+    <section className={labPanelClass}>
+      <div className="mb-4">
+        <h2 className="text-sm font-semibold text-nofx-text">Nautilus backtest lab</h2>
+        <p className="mt-1 text-xs text-nofx-text-muted">
+          Draft, compile, pick a snapshot, and backtest against the Studio API.
+        </p>
+      </div>
+
+      <ol className="mb-4 flex flex-wrap gap-2">
+        {labSteps.map((item) => (
+          <li key={item.id}>
+            <button
+              type="button"
+              disabled={item.id === 'run' && !draft}
+              onClick={() => setStep(item.id)}
+              className={`rounded-lg border px-3 py-2 text-xs transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                step === item.id
+                  ? 'border-nofx-gold bg-nofx-gold/10 text-nofx-text'
+                  : 'border-[rgba(25,36,52,0.14)] text-nofx-text-muted hover:border-[rgba(25,36,52,0.24)]'
+              }`}
+            >
+              {item.label}
+            </button>
+          </li>
+        ))}
+      </ol>
+
+      {error ? (
+        <div className="mb-4 rounded-lg border border-nofx-danger/30 bg-nofx-danger/10 px-3 py-2 text-sm text-nofx-danger">
+          {error}
+        </div>
+      ) : null}
+
+      {step === 'template' ? (
+        <div className="grid gap-3 md:grid-cols-3">
+          {labTemplates.map((template) => (
+            <div
+              key={template.id}
+              className="flex flex-col rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg p-4"
+            >
+              <div className="text-sm font-semibold text-nofx-text">{template.title}</div>
+              <p className="mt-1 flex-1 text-xs text-nofx-text-muted">{template.summary}</p>
+              <div className="mt-3 font-mono text-[11px] text-nofx-text-muted">
+                {template.form.symbol} · {template.form.cadence} ·{' '}
+                {template.form.indicator.toUpperCase()}({template.form.period})
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  resetResults()
+                  setForm(template.form)
+                  setStep('edit')
+                }}
+                className="mt-3 rounded-lg bg-nofx-gold px-3 py-2 text-sm font-semibold text-nofx-bg"
+              >
+                Use template
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {step === 'edit' ? (
+        <div className="space-y-4">
+          <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-4">
+            <LabField label="Draft name">
+              <input
+                value={form.name}
+                onChange={(event) => patch({ name: event.target.value })}
+                className={labInputClass}
+              />
+            </LabField>
+            <LabField label="Symbol">
+              <select
+                value={form.symbol}
+                onChange={(event) => patch({ symbol: event.target.value })}
+                className={labInputClass}
+              >
+                {labSymbols.map((symbol) => (
+                  <option key={symbol} value={symbol}>
+                    {symbol}
+                  </option>
+                ))}
+              </select>
+            </LabField>
+            <LabField label="Cadence">
+              <select
+                value={form.cadence}
+                onChange={(event) =>
+                  patch({ cadence: event.target.value as StudioCadence })
+                }
+                className={labInputClass}
+              >
+                {labCadences.map((cadence) => (
+                  <option key={cadence} value={cadence}>
+                    {cadence}
+                  </option>
+                ))}
+              </select>
+            </LabField>
+            <LabField label="Bars">
+              <input
+                type="number"
+                min={1}
+                value={form.bars}
+                onChange={(event) => patch({ bars: Number(event.target.value) })}
+                className={labInputClass}
+              />
+            </LabField>
+            <LabField label="Indicator">
+              <select
+                value={form.indicator}
+                onChange={(event) =>
+                  patch({ indicator: event.target.value as StudioIndicatorKind })
+                }
+                className={labInputClass}
+              >
+                <option value="rsi">RSI</option>
+                <option value="sma">SMA</option>
+              </select>
+            </LabField>
+            <LabField label="Period">
+              <input
+                type="number"
+                min={1}
+                value={form.period}
+                onChange={(event) => patch({ period: Number(event.target.value) })}
+                className={labInputClass}
+              />
+            </LabField>
+            <LabField label="Entry rule">
+              <select
+                value={form.entryOp}
+                onChange={(event) => patch({ entryOp: event.target.value as StudioCrossOp })}
+                className={labInputClass}
+              >
+                {labCrossOps.map((op) => (
+                  <option key={op} value={op}>
+                    {op}
+                  </option>
+                ))}
+              </select>
+            </LabField>
+            <LabField label="Entry value">
+              <input
+                type="number"
+                step="any"
+                value={form.entryValue}
+                onChange={(event) => patch({ entryValue: Number(event.target.value) })}
+                className={labInputClass}
+              />
+            </LabField>
+            <LabField label="Exit rule">
+              <select
+                value={form.exitOp}
+                onChange={(event) => patch({ exitOp: event.target.value as StudioCrossOp })}
+                className={labInputClass}
+              >
+                {labCrossOps.map((op) => (
+                  <option key={op} value={op}>
+                    {op}
+                  </option>
+                ))}
+              </select>
+            </LabField>
+            <LabField label="Exit value">
+              <input
+                type="number"
+                step="any"
+                value={form.exitValue}
+                onChange={(event) => patch({ exitValue: Number(event.target.value) })}
+                className={labInputClass}
+              />
+            </LabField>
+            <LabField label="Max positions">
+              <input
+                type="number"
+                min={1}
+                value={form.maxPositions}
+                onChange={(event) => patch({ maxPositions: Number(event.target.value) })}
+                className={labInputClass}
+              />
+            </LabField>
+            <LabField label="Max order value">
+              <input
+                value={form.maxOrderValue}
+                onChange={(event) => patch({ maxOrderValue: event.target.value })}
+                className={labInputClass}
+              />
+            </LabField>
+            <LabField label="Max daily loss">
+              <input
+                value={form.maxDailyLoss}
+                onChange={(event) => patch({ maxDailyLoss: event.target.value })}
+                className={labInputClass}
+              />
+            </LabField>
+            <LabField label="Max gross exposure">
+              <input
+                value={form.maxGrossExposure}
+                onChange={(event) => patch({ maxGrossExposure: event.target.value })}
+                className={labInputClass}
+              />
+            </LabField>
+          </div>
+          {form.indicator === 'sma' ? (
+            <p className="text-xs text-nofx-text-muted">
+              SMA rules compare against a fixed value, not another indicator, so set the
+              level near the current price.
+            </p>
+          ) : null}
+          <button
+            type="button"
+            onClick={prepareDraft}
+            disabled={!formValid || busy !== ''}
+            className="inline-flex items-center gap-2 rounded-lg bg-nofx-gold px-3 py-2 text-sm font-semibold text-nofx-bg disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            {busy === 'prepare' ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Sparkles className="h-4 w-4" />
+            )}
+            Create draft and compile
+          </button>
+        </div>
+      ) : null}
+
+      {step === 'run' ? (
+        <div className="space-y-4">
+          {busy === 'prepare' ? (
+            <div className="flex items-center gap-2 text-sm text-nofx-text-muted">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Creating draft, compiling, loading snapshots…
+            </div>
+          ) : null}
+
+          {draft && compiled ? (
+            <div className="grid gap-3 md:grid-cols-2">
+              <div className="rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg p-3 text-xs">
+                <div className="text-nofx-text-muted">Draft</div>
+                <div className="mt-1 font-mono text-nofx-text">
+                  {draft.name} · id {draft.id} · rev {draft.revision}
+                </div>
+                <div className="mt-2 text-nofx-text-muted">Artifact</div>
+                <div className="mt-1 break-all font-mono text-nofx-text">
+                  {compiled.artifact_hash}
+                </div>
+                <div className="mt-2 text-nofx-text-muted">Instruments</div>
+                <div className="mt-1 font-mono text-nofx-text">
+                  {compiled.nautilus.instrument_ids.join(', ')}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <LabField label="Snapshot">
+                  <select
+                    value={snapshotKey}
+                    onChange={(event) => setSnapshotKey(event.target.value)}
+                    disabled={snapshots.length === 0 || busy !== ''}
+                    className={`${labInputClass} disabled:opacity-45`}
+                  >
+                    {snapshots.map((snapshot) => (
+                      <option key={snapshotId(snapshot)} value={snapshotId(snapshot)}>
+                        {snapshot.instrument_id} · {snapshot.event_start} →{' '}
+                        {snapshot.event_end} · {snapshot.engine_events} events
+                      </option>
+                    ))}
+                  </select>
+                </LabField>
+                {snapshots.length === 0 ? (
+                  <p className="text-xs text-nofx-text-muted">
+                    No snapshots for this strategy yet.
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          {draft && compiled ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={runBacktest}
+                disabled={!snapshotKey || busy !== ''}
+                className="inline-flex items-center gap-2 rounded-lg bg-nofx-gold px-3 py-2 text-sm font-semibold text-nofx-bg disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {busy === 'backtest' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Play className="h-4 w-4" />
+                )}
+                Run backtest
+              </button>
+              {busy === 'backtest' ? (
+                <span className="font-mono text-xs text-nofx-text-muted">
+                  Running backtest · {formatElapsed(elapsedSeconds)} elapsed
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+
+          {result ? <LabResult result={result} /> : null}
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
 export function StrategyStudioPage() {
   const { token: shellToken } = useAuth()
   // ALG-3480: control-plane token = algobots-api JWT when present
@@ -1444,6 +2173,7 @@ export function StrategyStudioPage() {
               token={token}
               onError={(msg) => notify.error(msg)}
             />
+            <NautilusBacktestLab />
           </div>
           {selectedStrategy && aiConfig && coinSource && indicators && risk ? (
             <div className="mx-auto max-w-7xl space-y-4 mt-6">
