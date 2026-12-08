@@ -1,0 +1,38 @@
+{
+  "name": "ALG-3554 RSI reversal 15m mxdy4gkq",
+  "cadence": "15m",
+  "template": "RSI reversal",
+  "receipt": {
+    "snapshot": "massive-btc15m-9b40c0de2be1b962",
+    "sha256": "4f5bae340af9200896777e4ab66cfd4549afb1b5898b2fadda6e69ea2b3fc26c",
+    "starting": "1000.00",
+    "ending": "994.70",
+    "pnl": "-5.30",
+    "fills": "1",
+    "fillRows": 1,
+    "chart": true
+  },
+  "gateOn": true,
+  "apiCalls": [
+    "GET /api/studio/strategies 200",
+    "GET /api/accounts 200",
+    "POST /api/studio/strategies 201",
+    "GET /api/studio/strategies 200",
+    "POST /api/studio/strategies/8f85f1e3-551d-44c5-b92c-23126de3ab6a/compile 201",
+    "GET /api/studio/strategies/8f85f1e3-551d-44c5-b92c-23126de3ab6a/snapshots 200",
+    "POST /api/studio/strategies/8f85f1e3-551d-44c5-b92c-23126de3ab6a/backtest 201"
+  ],
+  "errors": [],
+  "log": [
+    "2026-12-08T00:13:22.537Z panel rendered on /strategy",
+    "2026-12-08T00:13:22.985Z created: Created “ALG-3554 RSI reversal 15m mxdy4gkq” (revision 1) — compile it next.",
+    "2026-12-08T00:13:23.070Z compile: Compiled · condition_dsl.v1 · artifact c52316319669 · deployable",
+    "2026-12-08T00:13:23.077Z deploy gate before backtest: enabled=false · Run a backtest to produce evidence first.",
+    "2026-12-08T00:13:31.387Z backtest running: Finding the published massive-btc15m snapshot for cadence 15m… · 8s elapsed",
+    "2026-12-08T00:13:37.274Z backtest done in 14s: Backtest done — 480 bars · 1 fills · 1000.00 → 994.70",
+    "2026-12-08T00:13:37.310Z receipt: {\"snapshot\":\"massive-btc15m-9b40c0de2be1b962\",\"sha256\":\"4f5bae340af9200896777e4ab66cfd4549afb1b5898b2fadda6e69ea2b3fc26c\",\"starting\":\"1000.00\",\"ending\":\"994.70\",\"pnl\":\"-5.30\",\"fills\":\"1\",\"fillRows\":1,\"chart\":true}",
+    "2026-12-08T00:13:37.316Z deploy gate after backtest: enabled=true · Compiled + backtest evidence present.",
+    "2026-12-08T00:13:37.846Z api calls: GET /api/studio/strategies 200 | GET /api/accounts 200 | POST /api/studio/strategies 201 | GET /api/studio/strategies 200 | POST /api/studio/strategies/8f85f1e3-551d-44c5-b92c-23126de3ab6a/compile 201 | GET /api/studio/strategies/8f85f1e3-551d-44c5-b92c-23126de3ab6a/snapshots 200 | POST /api/studio/strategies/8f85f1e3-551d-44c5-b92c-23126de3ab6a/backtest 201",
+    "2026-12-08T00:13:37.846Z page errors: none"
+  ]
+}

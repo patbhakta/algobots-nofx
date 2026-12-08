@@ -1,0 +1,38 @@
+{
+  "name": "ALG-3554 SMA trend cross 5m mxdy2u3d",
+  "cadence": "5m",
+  "template": "SMA trend cross",
+  "receipt": {
+    "snapshot": "binance-btc5m-9011059942ee0cdf",
+    "sha256": "142a7da8164433e222dedc0fed0b0e21431459933c6234609630187bf76d786e",
+    "starting": "1000.00",
+    "ending": "997.10",
+    "pnl": "-2.90",
+    "fills": "328",
+    "fillRows": 328,
+    "chart": true
+  },
+  "gateOn": true,
+  "apiCalls": [
+    "GET /api/studio/strategies 200",
+    "GET /api/accounts 200",
+    "POST /api/studio/strategies 201",
+    "GET /api/studio/strategies 200",
+    "POST /api/studio/strategies/a500edc2-dd18-4c73-9af9-7125ef723548/compile 201",
+    "GET /api/studio/strategies/a500edc2-dd18-4c73-9af9-7125ef723548/snapshots 200",
+    "POST /api/studio/strategies/a500edc2-dd18-4c73-9af9-7125ef723548/backtest 201"
+  ],
+  "errors": [],
+  "log": [
+    "2026-12-08T00:12:06.745Z panel rendered on /strategy",
+    "2026-12-08T00:12:07.293Z created: Created “ALG-3554 SMA trend cross 5m mxdy2u3d” (revision 1) — compile it next.",
+    "2026-12-08T00:12:07.400Z compile: Compiled · condition_dsl.v1 · artifact ae6aac1ada83 · deployable",
+    "2026-12-08T00:12:07.407Z deploy gate before backtest: enabled=false · Run a backtest to produce evidence first.",
+    "2026-12-08T00:12:15.714Z backtest running: Finding the published binance-btc5m snapshot for cadence 5m… · 8s elapsed",
+    "2026-12-08T00:13:14.076Z backtest done in 67s: Backtest done — 10080 bars · 328 fills · 1000.00 → 997.10",
+    "2026-12-08T00:13:14.110Z receipt: {\"snapshot\":\"binance-btc5m-9011059942ee0cdf\",\"sha256\":\"142a7da8164433e222dedc0fed0b0e21431459933c6234609630187bf76d786e\",\"starting\":\"1000.00\",\"ending\":\"997.10\",\"pnl\":\"-2.90\",\"fills\":\"328\",\"fillRows\":328,\"chart\":true}",
+    "2026-12-08T00:13:14.118Z deploy gate after backtest: enabled=true · Compiled + backtest evidence present.",
+    "2026-12-08T00:13:14.628Z api calls: GET /api/studio/strategies 200 | GET /api/accounts 200 | POST /api/studio/strategies 201 | GET /api/studio/strategies 200 | POST /api/studio/strategies/a500edc2-dd18-4c73-9af9-7125ef723548/compile 201 | GET /api/studio/strategies/a500edc2-dd18-4c73-9af9-7125ef723548/snapshots 200 | POST /api/studio/strategies/a500edc2-dd18-4c73-9af9-7125ef723548/backtest 201",
+    "2026-12-08T00:13:14.629Z page errors: none"
+  ]
+}
