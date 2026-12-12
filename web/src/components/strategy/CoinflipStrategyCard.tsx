@@ -135,33 +135,20 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
     }
     setToggling(true)
     try {
-      // ON = activate coinflip. OFF = revert to baseline momentum worker
-      // (true deactivate endpoint lands with ALG-3481 backend addendum).
-      let target = strategyId
-      if (enabled) {
-        const listRes = await fetch(`${API_BASE}/api/nofx/strategies`, {
-          headers: { Authorization: `Bearer ${token}` },
-        })
-        const list = listRes.ok ? await listRes.json() : { strategies: [] }
-        const baseline = (list.strategies || []).find(
-          (s2: any) =>
-            !(s2.name || '').toLowerCase().includes('coinflip') &&
-            !(s2.name || '').toLowerCase().startsWith('studio')
-        )
-        if (!baseline) {
-          onError?.('No baseline strategy to fall back to')
-          return
-        }
-        target = baseline.id
-      }
+      // ON = activate coinflip. OFF = deactivate (ALG-3481): stops the coin
+      // paper worker and records a durable pause intent.
+      const action = enabled ? 'deactivate' : 'activate'
       const res = await fetch(
-        `${API_BASE}/api/nofx/strategies/${target}/activate`,
+        `${API_BASE}/api/nofx/strategies/${strategyId}/${action}`,
         { method: 'POST', headers: { Authorization: `Bearer ${token}` } }
       )
       if (!res.ok) {
         const data = await res.json().catch(() => ({}))
         throw new Error(
-          data.detail || data.error || data.message || 'Activation failed'
+          data.detail ||
+            data.error ||
+            data.message ||
+            (enabled ? 'Deactivation failed' : 'Activation failed')
         )
       }
       setEnabled(!enabled)
