@@ -5,7 +5,6 @@ import type {
   VergexWinrateCell,
   VergexWinrateHolder,
   VergexWinrateHoldersRequest,
-  VergexWinrateMapResponse,
 } from '../../lib/api/data'
 import { winrateQualityWarnings } from '../../lib/vergexWinrateQuality'
 import { formatRequestError, isPaymentOutcomeUnknown } from '../../lib/requestErrors'
