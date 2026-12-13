@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-const rnd = (a: number, b: number) => a + Math.random() * (b - a)
-
 /**
  * OrderBook renders a live L2 depth ladder for a single instrument, streamed
  * directly from Hyperliquid's public WebSocket (`l2Book`). The app trades a
