@@ -816,18 +816,11 @@ export function PositionHistory({ traderId }: PositionHistoryProps) {
                 {t('positionHistory.totalPnL', language)}:{' '}
                 <span
                   style={{
-                    color:
-                      filteredAndSortedPositions.reduce((sum, p) => sum + (p.realized_pnl || 0), 0) >= 0
-                        ? '#2E8B57'
-                        : '#D6433A',
+                    color: (stats?.total_pnl ?? 0) >= 0 ? '#2E8B57' : '#D6433A',
                   }}
                 >
-                  {filteredAndSortedPositions.reduce((sum, p) => sum + (p.realized_pnl || 0), 0) >= 0
-                    ? '+'
-                    : ''}
-                  {formatNumber(
-                    filteredAndSortedPositions.reduce((sum, p) => sum + (p.realized_pnl || 0), 0)
-                  )}
+                  {(stats?.total_pnl ?? 0) >= 0 ? '+' : ''}
+                  {formatNumber(stats?.total_pnl ?? 0)}
                 </span>
               </span>
             )}

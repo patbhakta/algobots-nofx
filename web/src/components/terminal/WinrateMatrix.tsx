@@ -481,11 +481,9 @@ function WinrateMatrixSession({
             <span className="tm-px" style={{ fontSize: 10 }}>
               {sel.label}
             </span>
-            {
-              <span className="tm-sc">
-                Pinned data version: {sel.request.snapshotId}
-              </span>
-            )}
+            <span className="tm-sc">
+              Pinned data version: {sel.request.snapshotId}
+            </span>
             <span className="tm-sc" style={{ marginLeft: 'auto', fontSize: 9 }}>
               {drill.loading
                 ? 'loading…'

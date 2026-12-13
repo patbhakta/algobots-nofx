@@ -50,21 +50,12 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
     async () => {
       const traderIds = traders.map((trader) => trader.trader_id)
       const batchData = await api.getEquityHistoryBatch(traderIds, selectedHours)
-      return traders.map((trader) => {
-        const history = batchData.histories?.[trader.trader_id] || []
-
-        // If backend doesn't return total_pnl_pct, calculate it from equity
-        if (history.length > 0 && history[0].total_pnl_pct === undefined) {
-          const initialEquity = history[0].total_equity
-          history.forEach((point: any) => {
-            point.total_pnl_pct = initialEquity > 0
-              ? ((point.total_equity - initialEquity) / initialEquity) * 100
-              : 0
-          })
-        }
-
-        return { traderId: trader.trader_id, data: history }
-      })
+      // total_pnl_pct is served by the engine equity curve via the adapter —
+      // no client-side derivation (t_6eeb0769 wiring law)
+      return traders.map((trader) => ({
+        traderId: trader.trader_id,
+        data: batchData.histories?.[trader.trader_id] || [],
+      }))
     },
     {
       refreshInterval: 30000,

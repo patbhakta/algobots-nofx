@@ -133,30 +133,24 @@ export function EquityChart({ traderId, embedded = false }: EquityChartProps) {
       ? validHistory.slice(-MAX_DISPLAY_POINTS)
       : validHistory
 
-  // Compute the initial balance (prefer the configured value from account, fall back to deriving from history)
-  const initialBalance =
-    account?.initial_balance || // Read the real initial balance from the trader config
-    (validHistory[0]
-      ? validHistory[0].total_equity - validHistory[0].pnl
-      : undefined) || // Fallback: equity - pnl
-    1000 // Default value (matches the default config used when creating a trader)
+  // Initial balance: engine-served via /api/account (initial_balance from the
+  // engine status stats). No client derivation from equity history.
+  const initialBalance = account?.initial_balance ?? null
 
-  // Transform the data format
-  const chartData = displayHistory.map((point, index) => {
-    const pnl = point.total_equity - initialBalance
-    const pnlPct = ((pnl / initialBalance) * 100).toFixed(2)
-    return {
-      time: new Date(point.timestamp).toLocaleTimeString('zh-CN', {
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-      value: displayMode === 'dollar' ? point.total_equity : parseFloat(pnlPct),
-      cycle: point.cycle_number ?? index + 1,
-      raw_equity: point.total_equity,
-      raw_pnl: pnl,
-      raw_pnl_pct: parseFloat(pnlPct),
-    }
-  })
+  // Transform the data format — pnl / pnl_pct are engine-served per point
+  // (adapter /api/equity-history maps the engine equity curve); the client
+  // never recomputes P&L (t_6eeb0769 wiring law).
+  const chartData = displayHistory.map((point, index) => ({
+    time: new Date(point.timestamp).toLocaleTimeString('zh-CN', {
+      hour: '2-digit',
+      minute: '2-digit',
+    }),
+    value: displayMode === 'dollar' ? point.total_equity : point.pnl_pct,
+    cycle: point.cycle_number ?? index + 1,
+    raw_equity: point.total_equity,
+    raw_pnl: point.pnl,
+    raw_pnl_pct: point.pnl_pct,
+  }))
 
   const currentValue = chartData[chartData.length - 1]
   const isProfit = currentValue.raw_pnl >= 0
@@ -172,12 +166,13 @@ export function EquityChart({ traderId, embedded = false }: EquityChartProps) {
       const padding = Math.max(range * 0.2, 1) // Leave at least a 1% margin
       return [Math.floor(minVal - padding), Math.ceil(maxVal + padding)]
     } else {
-      // Dollar mode: anchor on the initial balance, leave a 10% margin above and below
+      // Dollar mode: anchor on the engine-served initial balance, leave a 10% margin above and below
       const values = chartData.map((d) => d.value)
-      const minVal = Math.min(...values, initialBalance)
-      const maxVal = Math.max(...values, initialBalance)
+      const anchored = initialBalance != null ? [...values, initialBalance] : values
+      const minVal = Math.min(...anchored)
+      const maxVal = Math.max(...anchored)
       const range = maxVal - minVal
-      const padding = Math.max(range * 0.15, initialBalance * 0.01) // Leave at least a 1% margin
+      const padding = Math.max(range * 0.15, (initialBalance ?? maxVal) * 0.01) // Leave at least a 1% margin
       return [Math.floor(minVal - padding), Math.ceil(maxVal + padding)]
     }
   }
@@ -365,7 +360,7 @@ export function EquityChart({ traderId, embedded = false }: EquityChartProps) {
             />
             <Tooltip content={<CustomTooltip />} />
             <ReferenceLine
-              y={displayMode === 'dollar' ? initialBalance : 0}
+              y={displayMode === 'dollar' ? (initialBalance ?? undefined) : 0}
               stroke="rgba(25,36,52, 0.2)"
               strokeDasharray="3 3"
               label={{
@@ -414,7 +409,7 @@ export function EquityChart({ traderId, embedded = false }: EquityChartProps) {
             className="text-xs sm:text-sm font-bold mono"
             style={{ color: '#1A1813' }}
           >
-            {initialBalance.toFixed(2)} USDT
+            {initialBalance != null ? `${initialBalance.toFixed(2)} USDT` : '—'}
           </div>
         </div>
         <div

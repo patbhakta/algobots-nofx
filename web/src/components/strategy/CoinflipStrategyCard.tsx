@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { heartbeatAgeSeconds } from '../../lib/engineStatus'
 import {
   Activity,
   Loader2,
@@ -71,11 +72,8 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
 
       const engStats = data.stats || {}
       const worker = data.worker || {}
-      let heartbeatAgeS = 0
-      if (worker.last_heartbeat) {
-        const age = (Date.now() - new Date(worker.last_heartbeat).getTime()) / 1000
-        if (Number.isFinite(age)) heartbeatAgeS = Math.max(0, Math.round(age))
-      }
+      // engine serves last_heartbeat as epoch seconds — shared helper converts
+      const heartbeatAgeS = heartbeatAgeSeconds(worker) ?? 0
       setStats({
         ordersTotal: data.call_count ?? engStats.fills ?? 0,
         fillsTotal: engStats.fills ?? 0,
