@@ -217,8 +217,10 @@ export interface TraderStats {
   total_pnl: number
   total_fee: number
   /** Net realized P&L after fees, engine-served — render verbatim, never
-   * recompute (wiring law t_753371df; total_pnl is already net). */
-  net_pnl: number
+   * recompute (wiring law t_753371df; total_pnl is already net). Some engine
+   * mouths serve net_pnl explicitly; others (the running t_6eeb0769 mouth)
+   * serve only total_pnl, which IS the net — fall back to it verbatim. */
+  net_pnl?: number
   avg_win: number
   avg_loss: number
   max_drawdown_pct: number

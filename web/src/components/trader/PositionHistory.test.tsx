@@ -62,6 +62,35 @@ const response: PositionHistoryResponse = {
   direction_stats: [],
 }
 
+/**
+ * The RUNNING engine mouth (t_6eeb0769 lane, /opt/algobots/nofx-adapter-mouth,
+ * container nofx-adapter) serves stats WITHOUT a net_pnl key — its key set is
+ * exactly: avg_loss, avg_win, loss_trades, profit_factor, total_fee,
+ * total_pnl, total_trades, win_rate, win_trades (live-curl 2026-12-13).
+ * total_pnl IS the engine's net there. The Net P&L card must render it
+ * verbatim — never the false "+0.00" the old `stats.net_pnl || 0` produced.
+ */
+const MOUTH_STATS = {
+  avg_loss: -10.17,
+  avg_win: 9.41,
+  loss_trades: 366,
+  profit_factor: 0.81,
+  total_fee: 235.73,
+  total_pnl: -672.64,
+  total_trades: 690,
+  win_rate: 46.86,
+  win_trades: 324,
+}
+
+const mouthResponse: PositionHistoryResponse = {
+  positions: [KNOWN_FILL],
+  // runtime shape exactly as the live mouth sends it — no net_pnl key (the
+  // cast mirrors the untyped network boundary the browser actually sees)
+  stats: MOUTH_STATS as unknown as TraderStats,
+  symbol_stats: [],
+  direction_stats: [],
+}
+
 const mocks = vi.hoisted(() => ({ history: vi.fn() }))
 vi.mock('../../lib/api', () => ({
   api: { getPositionHistory: mocks.history },
@@ -98,5 +127,22 @@ describe('PositionHistory — engine-computed fees + P&L rendered verbatim', () 
     // (total_pnl - total_fee = -656.91 - 234.89 = -891.80) must never appear.
     await screen.findAllByText('-656.91')
     expect(screen.queryByText('-891.80')).toBeNull()
+  })
+
+  it('renders Net P&L from the live mouth shape (no net_pnl key) — total_pnl verbatim, never a false +0', async () => {
+    // the RUNNING adapter (engine mouth) sends stats WITHOUT net_pnl; the card
+    // must fall back to the engine's total_pnl (which IS the net) verbatim
+    // instead of the old `stats.net_pnl || 0` false zero.
+    mocks.history.mockResolvedValueOnce(mouthResponse)
+    render(
+      <LanguageProvider>
+        <PositionHistory traderId="coinflip-kxbtc" />
+      </LanguageProvider>
+    )
+    await screen.findAllByText('-672.64')
+    // false zero from the missing-key fallback bug must never render
+    expect(screen.queryByText('+0.00')).toBeNull()
+    // and no UI-side derivation (total_pnl - total_fee = -672.64 - 235.73)
+    expect(screen.queryByText('-908.37')).toBeNull()
   })
 })

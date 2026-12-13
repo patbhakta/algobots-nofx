@@ -612,9 +612,12 @@ export function PositionHistory({ traderId }: PositionHistoryProps) {
             icon="💵"
             title={t('positionHistory.netPnL', language)}
             // engine-served net P&L (fees already included) rendered verbatim
-            // — no UI-side fee arithmetic (wiring law t_753371df)
-            value={((stats.net_pnl || 0) >= 0 ? '+' : '') + formatNumber(stats.net_pnl || 0)}
-            color={(stats.net_pnl || 0) >= 0 ? '#2E8B57' : '#D6433A'}
+            // — no UI-side fee arithmetic (wiring law t_753371df).
+            // net_pnl when the mouth serves it; otherwise total_pnl, which IS
+            // the engine's net — either way the engine's number, zero math.
+            value={((stats.net_pnl ?? stats.total_pnl) >= 0 ? '+' : '') +
+              formatNumber(stats.net_pnl ?? stats.total_pnl)}
+            color={(stats.net_pnl ?? stats.total_pnl) >= 0 ? '#2E8B57' : '#D6433A'}
             subtitle={t('positionHistory.netPnLDesc', language)}
             language={language}
           />
