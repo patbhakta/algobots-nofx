@@ -126,7 +126,7 @@ export function AiChat() {
       setActiveId(chat.id)
     }
     const chatId = chat.id
-    const history = [...chat.messages, { role: 'user', content: text }]
+    const history: Msg[] = [...chat.messages, { role: 'user', content: text }]
     setChats((p) => p.map((c) => (c.id === chatId ? { ...c, title: c.messages.length === 0 ? text.slice(0, 40) : c.title, messages: history } : c)))
     setInput('')
     setBusy(true)

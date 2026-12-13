@@ -22,6 +22,14 @@ interface CompileResult {
   warnings: string[]
 }
 
+// Draft universe.symbols is loosely typed (Record<string, unknown>): render it
+// only when the engine actually sent an array; anything else stays undefined,
+// matching the original `symbols?.join?.(…)` optional-call behavior.
+const draftUniverseSymbols = (
+  universe: Record<string, unknown> | undefined
+): string | undefined =>
+  Array.isArray(universe?.symbols) ? (universe.symbols as unknown[]).join(', ') : undefined
+
 // AlgoBots: AI strategy conversion — paste Pine Script or English, the AI lane
 // converts it to a Nautilus studio draft, then create + compile against the
 // real engine pipeline. The same lane a human operator uses, productized.
@@ -59,7 +67,8 @@ export function StrategyConvert() {
     try {
       // find the lane-matched snapshot for this draft
       const snaps = await fetch(`/api/studio/strategies/${draftId}/snapshots`).then((r) => r.json())
-      const lane = LANE_DATASET[result.draft.signals?.cadence ?? ''] ?? ''
+      const lane =
+        LANE_DATASET[String(result.draft.signals?.cadence ?? '')] ?? ''
       const list: Array<Record<string, unknown>> = Array.isArray(snaps?.snapshots) ? snaps.snapshots : []
       const chosen = list.find((x) => String(x.dataset) === lane) ?? list[0]
       const snapshotId = chosen ? String(chosen.catalog_path) : ''
@@ -210,7 +219,8 @@ export function StrategyConvert() {
           )}
           <details>
             <summary className="text-xs cursor-pointer opacity-70">
-              Draft JSON — {result.draft.name} ({result.draft.universe?.symbols?.join?.(', ')})
+              Draft JSON — {result.draft.name} (
+              {draftUniverseSymbols(result.draft.universe)})
             </summary>
             <pre className="mt-1 max-h-64 overflow-auto rounded-md bg-neutral-950 p-2 text-[10px] leading-tight">
               {JSON.stringify(result.draft, null, 2)}

@@ -99,7 +99,7 @@ function registerPineEditorPanel() {
       presetLabel.style.cssText = 'font-size:10px;font-weight:700;color:#8B6F1A;letter-spacing:0.04em;text-transform:uppercase;'
       presetLabel.dataset.patPreset = '1'
       wrap.appendChild(presetLabel)
-      const mkPreset = (name, src, title) => {
+      const mkPreset = (name: string, src: string, title: string) => {
         const b = document.createElement('button')
         b.textContent = name
         b.title = title
@@ -386,7 +386,7 @@ function registerBacktestPanel() {
         }
       }
       refreshLib()
-      wrap.appendChild(lib)
+      root.appendChild(lib)
 
       run.onclick = async () => {
         const src = ta.value.trim()
