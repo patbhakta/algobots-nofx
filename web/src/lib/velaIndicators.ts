@@ -181,6 +181,11 @@ export function registerAlgoBotsIndicators() {
           read(inputs)
           compute()
         },
+        // Lifecycle contract (NativeIndicator): this study is pure compute
+        // over bars — nothing to suspend or tear down; resume re-emits.
+        suspend: () => {},
+        resume: () => compute(),
+        stop: () => {},
       }
     },
   })
