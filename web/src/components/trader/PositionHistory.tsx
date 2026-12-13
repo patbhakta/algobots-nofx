@@ -611,8 +611,10 @@ export function PositionHistory({ traderId }: PositionHistoryProps) {
           <StatCard
             icon="💵"
             title={t('positionHistory.netPnL', language)}
-            value={((stats.total_pnl || 0) - (stats.total_fee || 0) >= 0 ? '+' : '') + formatNumber((stats.total_pnl || 0) - (stats.total_fee || 0))}
-            color={(stats.total_pnl || 0) - (stats.total_fee || 0) >= 0 ? '#2E8B57' : '#D6433A'}
+            // engine-served net P&L (fees already included) rendered verbatim
+            // — no UI-side fee arithmetic (wiring law t_753371df)
+            value={((stats.net_pnl || 0) >= 0 ? '+' : '') + formatNumber(stats.net_pnl || 0)}
+            color={(stats.net_pnl || 0) >= 0 ? '#2E8B57' : '#D6433A'}
             subtitle={t('positionHistory.netPnLDesc', language)}
             language={language}
           />

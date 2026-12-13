@@ -216,6 +216,9 @@ export interface TraderStats {
   sharpe_ratio: number
   total_pnl: number
   total_fee: number
+  /** Net realized P&L after fees, engine-served — render verbatim, never
+   * recompute (wiring law t_753371df; total_pnl is already net). */
+  net_pnl: number
   avg_win: number
   avg_loss: number
   max_drawdown_pct: number
