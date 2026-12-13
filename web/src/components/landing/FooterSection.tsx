@@ -9,6 +9,9 @@ interface FooterSectionProps {
 
 export default function FooterSection({ language }: FooterSectionProps) {
   const links = {
+    // Branding law (Pat, Oct): GitHub only; Twitter/Telegram intentionally
+    // absent — their constants are empty strings, so drop those entries
+    // instead of rendering href-less dead anchors.
     social: [
       { name: 'GitHub', href: OFFICIAL_LINKS.github, icon: Github },
       {
@@ -20,15 +23,25 @@ export default function FooterSection({ language }: FooterSectionProps) {
           </svg>
         ),
       },
-      { name: 'Telegram Community', href: OFFICIAL_LINKS.telegram || undefined, icon: Send },
-    ],
+      {
+        name: 'Telegram Community',
+        href: OFFICIAL_LINKS.telegram || undefined,
+        icon: Send,
+      },
+    ].filter((link) => Boolean(link.href)),
     resources: [
       {
         name: language === 'zh' ? 'Documentation' : 'Documentation',
         href: 'https://github.com/patbhakta/algobots-nofx/blob/main/README.md',
       },
-      { name: 'Issues', href: 'https://github.com/patbhakta/algobots-nofx/issues' },
-      { name: 'Pull Requests', href: 'https://github.com/patbhakta/algobots-nofx/pulls' },
+      {
+        name: 'Issues',
+        href: 'https://github.com/patbhakta/algobots-nofx/issues',
+      },
+      {
+        name: 'Pull Requests',
+        href: 'https://github.com/patbhakta/algobots-nofx/pulls',
+      },
     ],
     supporters: [
       { name: 'Binance', href: 'https://www.binance.com/join?ref=AlgoBotsENG' },
