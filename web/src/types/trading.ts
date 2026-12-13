@@ -111,6 +111,8 @@ export interface TraderFullStats {
   sharpe_ratio: number
   total_pnl: number
   total_fee: number
+  /** gross realized P&L = net + fees, engine-served (trades totals). */
+  gross_pnl: number
   avg_win: number
   avg_loss: number
   /** Percent, not a fraction: 18.5 means -18.5% peak drawdown. */

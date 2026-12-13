@@ -21,7 +21,6 @@ import { formatRequestError } from '../../lib/requestErrors'
 import { SignalMatrix } from './SignalMatrix'
 import { RiskRadar } from './RiskRadar'
 import { EdgeProfile } from './EdgeProfile'
-import { useDemoEngine } from '../../lib/demo/useDemoEngine'
 
 // crypto majors trade on the Hyperliquid main dex (no hip3 cost/liq heatmap);
 // everything else in the universe is an xyz-dex synthetic market that does.
@@ -200,34 +199,17 @@ export function TerminalDashboard({
     { refreshInterval: 300000, shouldRetryOnError: false }
   )
 
-  // Demo / showcase mode for product walkthroughs. Toggle with Shift+D (or the
-  // discreet corner dot). Generates a fast, profitable-looking US-equity dataset
-  // entirely client-side — it never touches the backend or any real account.
-  // When off, real data flows through unchanged.
-  const [demo, setDemo] = useState(false)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.shiftKey && (e.key === 'D' || e.key === 'd')) {
-        const el = document.activeElement
-        if (el && /^(input|textarea|select)$/i.test(el.tagName)) return
-        setDemo((v) => !v)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
-  const sim = useDemoEngine(demo)
-  const on = demo && !!sim
-
-  const status = on ? sim!.status : propStatus
-  const account = on ? sim!.account : propAccount
-  const positions = on ? sim!.positions : propPositions
-  const decisions = on ? sim!.decisions : propDecisions
-  const fullStats = on ? sim!.fullStats : realFullStats
-  const history = on ? sim!.history : realHistory
-  const config = on ? (sim!.config as unknown as typeof realConfig) : realConfig
-  const flow = on ? sim!.flow : realFlow
-  const signalRank = on ? sim!.signalRank : realSignalRank
+  // All numbers flow from the adapter (pure engine mouth): the fetched data
+  // IS what renders — no client-side fabrication or swap lane.
+  const status = propStatus
+  const account = propAccount
+  const positions = propPositions
+  const decisions = propDecisions
+  const fullStats = realFullStats
+  const history = realHistory
+  const config = realConfig
+  const flow = realFlow
+  const signalRank = realSignalRank
 
   const latest = decisions && decisions.length > 0 ? decisions[0] : undefined
   const candidateCoins = latest?.candidate_coins ?? []
@@ -344,26 +326,6 @@ export function TerminalDashboard({
 
   return (
     <div className="nofx-terminal nofx-dashboard" style={{ minHeight: '100vh', padding: 0 }}>
-      {/* discreet, unlabelled showcase toggle (Shift+D also works) */}
-      <button
-        type="button"
-        onClick={() => setDemo((v) => !v)}
-        aria-label="toggle presentation mode"
-        style={{
-          position: 'fixed',
-          right: 10,
-          bottom: 10,
-          zIndex: 9999,
-          width: 12,
-          height: 12,
-          padding: 0,
-          borderRadius: '50%',
-          border: 'none',
-          cursor: 'pointer',
-          background: on ? 'var(--tm-up)' : 'rgba(25,36,52,0.2)',
-          opacity: on ? 0.55 : 0.18,
-        }}
-      />
       {/* centered, capped content column — no border (keeps it from feeling
           embedded) but bounded so the aspect-ratio SVGs don't balloon on wide screens */}
       {navSlot &&
@@ -387,7 +349,7 @@ export function TerminalDashboard({
         <span>Live account overview</span>
       </div>
       <div className="tm-box nofx-dashboard-body" style={{ maxWidth: 1280, margin: '0 auto', border: 'none' }}>
-        {!on && status?.trading_blocked && (
+        {status?.trading_blocked && (
           <div role="alert" className="tm-mono" style={{ margin: '8px 14px 0', padding: '12px', fontSize: 12, border: '1px solid var(--tm-dn)', color: 'var(--tm-dn)', background: 'rgba(200,60,40,0.06)' }}>
             <strong>Trading blocked / 交易已阻断</strong>
             <div className="tm-error">{formatRequestError(status.trading_error)}</div>
@@ -396,7 +358,7 @@ export function TerminalDashboard({
         )}
         {/* runtime health banner — AI fee wallet dry / safe mode would otherwise
             only be visible in server logs while the bot silently idles */}
-        {!on && status && (status.safe_mode || status.ai_wallet_status === 'empty' || status.ai_wallet_status === 'low') && (
+        {status && (status.safe_mode || status.ai_wallet_status === 'empty' || status.ai_wallet_status === 'low') && (
           <div className="tm-mono" style={{ display: 'flex', gap: 10, alignItems: 'center', margin: '8px 14px 0', padding: '8px 12px', fontSize: 11, border: '1px solid var(--tm-down)', color: 'var(--tm-down)', background: 'rgba(200,60,40,0.06)', flexWrap: 'wrap' }}>
             <span style={{ fontWeight: 600 }}>
               {status.ai_wallet_status === 'empty'
@@ -414,7 +376,7 @@ export function TerminalDashboard({
         )}
         {/* first-run reassurance — a fresh autopilot looks idle for its first
             minute (the AI is reading the market); tell newcomers what to expect */}
-        {!on && status?.is_running && (status.call_count ?? 0) <= 1 && !status.safe_mode && !status.trading_blocked && status.trading_checked_at && (
+        {status?.is_running && (status.call_count ?? 0) <= 1 && !status.safe_mode && !status.trading_blocked && status.trading_checked_at && (
           <div className="tm-mono" style={{ display: 'flex', gap: 10, alignItems: 'center', margin: '8px 14px 0', padding: '8px 12px', fontSize: 11, border: '1px solid var(--tm-up)', color: 'var(--tm-ink)', background: 'rgba(40,140,80,0.06)', flexWrap: 'wrap' }}>
             <span style={{ fontWeight: 600, color: 'var(--tm-up)' }}>Your AI is live.</span>
             <span style={{ color: 'var(--tm-ink-2)' }}>
@@ -472,7 +434,7 @@ export function TerminalDashboard({
               <span className="tm-sc tm-up">win {fullStats.win_trades} ({fullStats.win_rate.toFixed(1)}%)</span>
               <span className="tm-sc tm-dn">loss {fullStats.loss_trades}</span>
               {/* fee-drag chain: gross realized − fees = net realized */}
-              <span className="tm-sc">gross <b style={{ color: 'var(--tm-ink)' }}>{fmtUsd(fullStats.total_pnl + fullStats.total_fee, true)}</b></span>
+              <span className="tm-sc">gross <b style={{ color: 'var(--tm-ink)' }}>{fmtUsd(fullStats.gross_pnl, true)}</b></span>
               <span className="tm-sc">fees <b style={{ color: 'var(--tm-ink)' }}>-{fmtUsd(fullStats.total_fee)}</b></span>
               <span className="tm-sc">net <b style={{ color: fullStats.total_pnl >= 0 ? 'var(--tm-up)' : 'var(--tm-dn)' }}>{fmtUsd(fullStats.total_pnl, true)}</b></span>
               <span className="tm-sc">sharpe/trade <b style={{ color: 'var(--tm-ink)' }}>{fullStats.sharpe_ratio.toFixed(2)}</b></span>
@@ -492,20 +454,19 @@ export function TerminalDashboard({
                 back to the other one if the guess is wrong */}
             <LiquidationMap
               symbol={activeSym}
-              demo={on}
               marketType={activeMarketType}
               height={ROW1_H - 130}
             />
           </div>
           <div style={{ ...sc, borderRight: cellBorder, height: ROW1_H, overflow: 'hidden' }}>
-            <OrderBook symbol={activeRequestSymbol} demo={on} markPrice={positions?.find((p) => baseLabel(p.symbol) === activeSym)?.entry_price} />
+            <OrderBook symbol={activeRequestSymbol} markPrice={positions?.find((p) => baseLabel(p.symbol) === activeSym)?.entry_price} />
           </div>
           <div style={{ ...sc, height: ROW1_H, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
             <SignalMatrix items={signalRank?.items} max={18} active={activeSym} onSelect={setSelectedSym} />
             {/* the live K-line always sits under the selector and flexes to fill */}
             <div className="tm-rule" style={{ margin: '10px 0 8px' }} />
             <div style={{ flex: 1, minHeight: 0 }}>
-              <KlineChart symbol={activeRequestSymbol} fill demo={on} />
+              <KlineChart symbol={activeRequestSymbol} fill />
             </div>
           </div>
         </div>
@@ -517,7 +478,6 @@ export function TerminalDashboard({
         <div style={sc}>
           <WinrateMatrix
             symbol={activeSym}
-            demo={on}
             marketType={activeMarketType}
           />
         </div>
@@ -596,7 +556,7 @@ export function TerminalDashboard({
               <span className="tm-px" style={{ fontSize: 11 }}>Positions</span>
               <span className="tm-sc">Current positions · live</span>
               <span className="tm-sc" style={{ marginLeft: 'auto' }}>{positions?.length ?? 0} open</span>
-              {traderId && !on && positions && positions.length > 0 && (
+              {traderId && positions && positions.length > 0 && (
                 <button
                   type="button"
                   onClick={() => void closeAllPositions(positions)}
@@ -627,7 +587,7 @@ export function TerminalDashboard({
                     <td style={{ padding: '0 0 3px', textAlign: 'right' }}>size</td>
                     <td style={{ padding: '0 0 3px', textAlign: 'right' }}>PnL</td>
                     <td style={{ padding: '0 0 3px', textAlign: 'right' }}>return%</td>
-                    {traderId && !on && <td style={{ padding: '0 0 3px' }} />}
+                    {traderId && <td style={{ padding: '0 0 3px' }} />}
                   </tr>
                 </thead>
                 <tbody>
@@ -643,7 +603,7 @@ export function TerminalDashboard({
                         <td style={{ padding: '5px 0', textAlign: 'right', color: 'var(--tm-ink-2)' }}>{fmtUsd(notional)}</td>
                         <td style={{ padding: '5px 0', textAlign: 'right' }} className={win ? 'tm-up' : 'tm-dn'}>{fmtUsd(p.unrealized_pnl, true)}</td>
                         <td style={{ padding: '5px 0', textAlign: 'right' }} className={win ? 'tm-up' : 'tm-dn'}>{(p.unrealized_pnl_pct ?? 0).toFixed(2)}%</td>
-                        {traderId && !on && (
+                        {traderId && (
                           <td style={{ padding: '5px 0 5px 8px', textAlign: 'right', width: 1 }}>
                             <button
                               type="button"

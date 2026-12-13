@@ -21,11 +21,13 @@ interface CoinflipParams {
 interface LiveStats {
   ordersTotal: number
   fillsTotal: number
+  wins: number
+  losses: number
   hitRate: number
   lastDecisionAt: string | null
   lastSide: 'YES' | 'NO' | null
-  feedState: 'live' | 'stale' | 'unavailable'
-  feedAge: number
+  workerState: string
+  heartbeatAgeS: number
   recentDecisions: Array<{
     event: string
     side: string
@@ -49,6 +51,9 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
     series: '5m',
   })
   const [stats, setStats] = useState<LiveStats | null>(null)
+  // engine-served strategy identity (t_1d0e36e5 title law: compose from
+  // /api/status title/strategy fields — never a hardcoded literal)
+  const [title, setTitle] = useState<{ venue: string; series: string; ticker: string; name: string } | null>(null)
   const [loading, setLoading] = useState(true)
   const [toggling, setToggling] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
@@ -56,55 +61,61 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
   const fetchLive = useCallback(async () => {
     if (!token) return
     try {
-      const res = await fetch(`${API_BASE}/api/nofx/studio/live`, {
+      // ONE data fetch: /api/status (the adapter is the engine mouth —
+      // strategy_state, stats and title all come from /demo/api/engine/status)
+      const res = await fetch(`${API_BASE}/api/status`, {
         headers: { Authorization: `Bearer ${token}` },
       })
       if (!res.ok) throw new Error('Failed to fetch live data')
       const data = await res.json()
 
-      const decisions = data.decisions || []
-      const filled = decisions.filter(
-        (d: any) => d.execution === 'FILLED'
-      ).length
-      const settled = decisions.filter((d: any) => d.outcome !== null)
-      const hits = settled.filter(
-        (d: any) =>
-          d.outcome === 'HIT' ||
-          (d.side === 'YES' && d.outcome === 1) ||
-          (d.side === 'NO' && d.outcome === 0)
-      ).length
-
+      const engStats = data.stats || {}
+      const worker = data.worker || {}
+      let heartbeatAgeS = 0
+      if (worker.last_heartbeat) {
+        const age = (Date.now() - new Date(worker.last_heartbeat).getTime()) / 1000
+        if (Number.isFinite(age)) heartbeatAgeS = Math.max(0, Math.round(age))
+      }
       setStats({
-        ordersTotal: decisions.length,
-        fillsTotal: filled,
-        hitRate: settled.length > 0 ? (hits / settled.length) * 100 : 0,
-        lastDecisionAt: decisions[0]?.decided_at || null,
-        lastSide: decisions[0]?.side || null,
-        feedState: data.feed?.state || 'unavailable',
-        feedAge: Math.round(data.feed?.age_s || 0),
-        recentDecisions: decisions.slice(0, 5).map((d: any) => ({
-          event: d.event || '',
-          side: d.side || '',
-          status: d.execution || d.status || '',
-          outcome:
-            d.outcome === 'HIT' ? 'HIT' : d.outcome === 'MISS' ? 'MISS' : null,
-          decidedAt: d.decided_at || '',
-        })),
+        ordersTotal: data.call_count ?? engStats.fills ?? 0,
+        fillsTotal: engStats.fills ?? 0,
+        wins: engStats.wins ?? 0,
+        losses: engStats.losses ?? 0,
+        hitRate:
+          engStats.hit_rate != null ? Number(engStats.hit_rate) * 100 : 0,
+        lastDecisionAt: data.last_decision?.decided_at || null,
+        lastSide: data.last_decision?.side || null,
+        workerState: data.engine_worker_state || worker.state || 'unknown',
+        heartbeatAgeS,
+        recentDecisions: [],
       })
+      if (data.title) setTitle(data.title)
 
-      // ALG-3481: real control surface = nofx strategies (activate = start).
-      // /api/deployments is a separate gated pipeline (backtest evidence) — not this worker.
-      const activeRes = await fetch(`${API_BASE}/api/nofx/strategies/active`, {
+      setEnabled(data.strategy_state === 'running')
+
+      // recent decisions from the adapter (engine decisions, newest first)
+      const decRes = await fetch(`${API_BASE}/api/decisions/latest?limit=5`, {
         headers: { Authorization: `Bearer ${token}` },
       })
-      if (activeRes.ok) {
-        const active = await activeRes.json()
-        const isActiveCoinflip = (active?.name || '')
-          .toLowerCase()
-          .includes('coinflip')
-        setEnabled(isActiveCoinflip)
-        if (isActiveCoinflip) setStrategyId(active.id)
+      if (decRes.ok) {
+        const records = await decRes.json()
+        const recent: LiveStats['recentDecisions'] = []
+        for (const rec of Array.isArray(records) ? records : []) {
+          const d = rec?.decisions?.[0]
+          if (!d) continue
+          recent.push({
+            event: d.symbol || '',
+            side: d.action === 'open_long' ? 'YES' : 'NO',
+            status: d.success ? 'FILLED' : 'SKIPPED',
+            outcome: d.outcome === 'HIT' ? 'HIT' : d.outcome === 'MISS' ? 'MISS' : null,
+            decidedAt: rec.timestamp || '',
+          })
+        }
+        setStats((prev) => (prev ? { ...prev, recentDecisions: recent } : prev))
       }
+
+      // ALG-3481: the toggle stays a control-plane command — resolve the
+      // strategy_id from /api/nofx/strategies (control plane config).
       const listRes = await fetch(`${API_BASE}/api/nofx/strategies`, {
         headers: { Authorization: `Bearer ${token}` },
       })
@@ -183,8 +194,13 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
           </div>
           <div>
             <h3 className="text-base font-semibold text-nofx-text">
-              Kalshi BTC {params.series === '15m' ? '15-minute' : '5-minute'}{' '}
-              Coinflip
+              {title
+                ? `${title.venue} ${title.ticker} ${
+                    (title.series || params.series) === '15m'
+                      ? '15-minute'
+                      : '5-minute'
+                  } ${title.name}`
+                : 'Coinflip'}
             </h3>
             <p className="mt-0.5 text-xs text-nofx-text-muted">
               Random yes/no each window · paper venue · real Kalshi prices
@@ -315,13 +331,13 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
           }
         />
         <StatTile
-          label="Feed"
-          value={stats?.feedState || 'unavailable'}
-          sublabel={stats?.feedAge ? `${stats.feedAge}s ago` : ''}
+          label="Worker"
+          value={stats?.workerState || 'unknown'}
+          sublabel={stats?.heartbeatAgeS ? `${stats.heartbeatAgeS}s heartbeat` : ''}
           tone={
-            stats?.feedState === 'live'
+            stats?.workerState === 'ready'
               ? 'green'
-              : stats?.feedState === 'stale'
+              : stats?.workerState === 'starting' || stats?.workerState === 'reconciling'
                 ? 'yellow'
                 : 'red'
           }

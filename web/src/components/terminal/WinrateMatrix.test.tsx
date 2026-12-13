@@ -86,12 +86,12 @@ function Access() {
   }, [config.mutate])
   return null
 }
-function view(symbol: string, cache: Cache = new Map(), demo = false) {
+function view(symbol: string, cache: Cache = new Map()) {
   return (
     <StrictMode>
       <SWRConfig value={{ provider: () => cache, dedupingInterval: 0 }}>
         <Access />
-        <WinrateMatrix symbol={symbol} demo={demo} />
+        <WinrateMatrix symbol={symbol} />
       </SWRConfig>
     </StrictMode>
   )
@@ -290,19 +290,6 @@ it('exposes refresh errors even when a previous matrix remains cached', async ()
   expect(screen.getByRole('alert')).toHaveTextContent(
     'Showing the previous snapshot, not live data'
   )
-  expect(mocks.holders).not.toHaveBeenCalled()
-})
-
-it('keeps demo queries offline and stops pagination at the last page', () => {
-  render(view('NVDA', new Map(), true))
-  fireEvent.click(
-    screen.getAllByRole('button').find((b) => !b.hasAttribute('disabled'))!
-  )
-  for (let i = 0; i < 6; i++)
-    fireEvent.click(screen.getByRole('button', { name: 'next →' }))
-  expect(screen.getByText('121–137 / 137')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'next →' })).toBeDisabled()
-  expect(mocks.map).not.toHaveBeenCalled()
   expect(mocks.holders).not.toHaveBeenCalled()
 })
 

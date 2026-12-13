@@ -8,7 +8,6 @@ import type {
   VergexWinrateMapResponse,
 } from '../../lib/api/data'
 import { winrateQualityWarnings } from '../../lib/vergexWinrateQuality'
-import { demoSeedPrice } from '../../lib/demo/demoUniverse'
 import { formatRequestError, isPaymentOutcomeUnknown } from '../../lib/requestErrors'
 
 /**
@@ -93,47 +92,9 @@ interface DrillSel {
   mark: number
 }
 
-// deterministic synthetic matrix for showcase mode (no paid calls)
-function demoResponse(symbol: string): VergexWinrateMapResponse {
-  const base = (symbol || 'SP500').toUpperCase().replace(/^XYZ:/, '')
-  const mark = demoSeedPrice(base)
-  let seed = [...base].reduce((a, c) => a + c.charCodeAt(0), 0)
-  const rnd = () => {
-    seed = (seed * 9301 + 49297) % 233280
-    return seed / 233280
-  }
-  const cells: VergexWinrateCell[] = []
-  for (let r = 0; r < 20; r++) {
-    for (let c = 0; c < 18; c++) {
-      // mass concentrates near the current price (slot 9/10) and mid-high win rates
-      const costNear = Math.exp(-((c - 9.5) ** 2) / 18)
-      const winBias = 0.4 + 1.1 * (r / 19) ** 1.6
-      const longN = costNear * winBias * 4.2e6 * rnd()
-      const shortN = costNear * (1.25 - winBias * 0.5) * 3.6e6 * rnd()
-      const mk = (n: number) => ({
-        count: n > 1e4 ? 1 + Math.floor(rnd() * 220) : 0,
-        notional: n > 1e4 ? n.toFixed(2) : '0',
-      })
-      cells.push({ row: r, column: c, long: mk(longN), short: mk(shortN) })
-    }
-  }
-  return {
-    data: {
-      snapshotId: 'DEMOSNAPSHOT0000000000000000A'.slice(0, 26) + '2',
-      markPrice: String(mark),
-      viewport: { winMin: 0, winMax: 100, costMin: 92, costMax: 108 },
-      winBins: 20,
-      costBins: 16,
-      cells,
-      included: { count: 14208, notional: '812345678' },
-    },
-  }
-}
-
 interface WinrateMatrixProps {
   symbol: string
   marketType?: string
-  demo?: boolean
 }
 
 // A market/mode change unmounts the old query session, including its selection,
@@ -141,11 +102,7 @@ interface WinrateMatrixProps {
 export function WinrateMatrix(props: WinrateMatrixProps) {
   return (
     <WinrateMatrixSession
-      key={JSON.stringify([
-        props.marketType ?? 'hip3_perp',
-        props.symbol,
-        !!props.demo,
-      ])}
+      key={JSON.stringify([props.marketType ?? 'hip3_perp', props.symbol])}
       {...props}
     />
   )
@@ -154,7 +111,6 @@ export function WinrateMatrix(props: WinrateMatrixProps) {
 function WinrateMatrixSession({
   symbol,
   marketType = 'hip3_perp',
-  demo = false,
 }: WinrateMatrixProps) {
   const fetcher = () =>
     api.getVergexHolderWinrateMap({
@@ -167,7 +123,7 @@ function WinrateMatrixSession({
       costMax: 108,
     })
   const live = useSWR(
-    symbol && !demo ? ['winrate-map', marketType, symbol] : null,
+    symbol ? ['winrate-map', marketType, symbol] : null,
     fetcher,
     {
       refreshInterval: 300000,
@@ -178,9 +134,9 @@ function WinrateMatrixSession({
     }
   )
 
-  const data = demo ? demoResponse(symbol) : live.data
-  const isLoading = demo ? false : live.isLoading
-  const error = demo ? undefined : live.error
+  const data = live.data
+  const isLoading = live.isLoading
+  const error = live.error
 
   const [sel, setSel] = useState<DrillSel | null>(null)
   const [drillOffset, setDrillOffset] = useState(0)
@@ -271,29 +227,6 @@ function WinrateMatrixSession({
     setSel(selection)
     setDrillOffset(offset)
     setDrill({ items: [], total: 0, nextOffset: null, loading: true })
-    if (demo) {
-      const total = 137
-      const n = Math.min(DRILL_LIMIT, Math.max(0, total - offset))
-      const seedBase =
-        Math.abs(Math.floor(demoSeedPrice(symbol) * 1e6)) || 12345
-      setDrill({
-        items: Array.from({ length: n }, (_, i) => ({
-          address: `0x${(seedBase + (offset + i) * 7919).toString(16).padStart(8, '0')}${'a1b2c3d4e5f6789012345678abcdef01'.slice(0, 32)}`,
-          side: selection.side,
-          size: String(1200 / (offset + i + 1)),
-          entryPrice: String(selection.mark * (0.93 + 0.005 * i)),
-          notional: String(5.2e6 / (offset + i + 1)),
-          costRatio: String(93 + i * 0.5),
-          winRate: String(10 * selection.winIdx + (i % 10)),
-          roundTrips: 1 + (i % 7),
-        })),
-        total,
-        nextOffset: offset + n < total ? offset + n : null,
-        loading: false,
-      })
-      requestPending.current = false
-      return
-    }
     try {
       const res = await api.getVergexHolderWinrateHolders(
         { ...selection.request, offset },
@@ -342,7 +275,7 @@ function WinrateMatrixSession({
   const dispSymbol = (symbol || '').toUpperCase().replace(/^XYZ:/, '')
   const hasView = !!view
   const included = d?.included
-  const qualityWarnings = demo ? [] : winrateQualityWarnings(d)
+  const qualityWarnings = winrateQualityWarnings(d)
   const currentData = hasView && !error && qualityWarnings.length === 0
 
   return (
@@ -377,9 +310,7 @@ function WinrateMatrixSession({
             color: currentData ? 'var(--tm-up)' : 'var(--tm-muted)',
           }}
         >
-          {demo && hasView
-            ? '● demo'
-            : currentData
+          {currentData
               ? '● current snapshot'
               : hasView
                 ? '○ cached / unverified'
@@ -391,12 +322,10 @@ function WinrateMatrixSession({
       <div className="tm-sc" style={{ fontSize: 9, marginBottom: 4 }}>
         Entry-cost rows × win-rate columns · dashed line = current price (cost
         100%) ·
-        {demo
-          ? 'click a cell for demo addresses'
-          : 'matrix query $0.002 (auto-refresh every 5 min); each cell query / page $0.002; address pages never refresh automatically'}
+        {'matrix query $0.002 (auto-refresh every 5 min); each cell query / page $0.002; address pages never refresh automatically'}
       </div>
 
-      {!demo && d && (
+      {d && (
         <div className="tm-sc" style={{ fontSize: 9, marginBottom: 6 }}>
           Coverage: {d.coverage ?? 'unknown'} · Snapshot: {d.asOf ?? 'unknown'}{' '}
           · Positions: {d.positionsAsOf ?? 'unknown'} · Price:{' '}
@@ -552,7 +481,7 @@ function WinrateMatrixSession({
             <span className="tm-px" style={{ fontSize: 10 }}>
               {sel.label}
             </span>
-            {!demo && (
+            {
               <span className="tm-sc">
                 Pinned data version: {sel.request.snapshotId}
               </span>
