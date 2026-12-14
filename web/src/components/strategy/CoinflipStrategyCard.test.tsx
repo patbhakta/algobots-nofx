@@ -1,10 +1,12 @@
 // t_9243cd53 (pause split B) unit test: the CoinflipStrategyCard's
 // Run/Paused render derives from the ENGINE-reported `paused` boolean
-// served in /api/status (delivered by pause split A), never from process
-// liveness. The legacy `is_running` flag / live worker heartbeat describe
-// the worker PROCESS — the process stays alive ('ready', fresh heartbeat)
-// while the strategy is paused, which is exactly the live bug this kills:
-// pause stopped decisions at 01:45:28Z Dec 13 yet the UI showed running.
+// (delivered by pause split A — fresh on the control-plane strategies row
+// and the toggle response; /api/status serves it too but behind the
+// adapter's 12s cache), never from process liveness. The legacy
+// `is_running` flag / live worker heartbeat describe the worker PROCESS —
+// the process stays alive ('ready', fresh heartbeat) while the strategy is
+// paused, which is exactly the live bug this kills: pause stopped
+// decisions at 01:45:28Z Dec 13 yet the UI showed running.
 // Repo test law is vitest + React Testing Library.
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -219,5 +221,87 @@ describe('CoinflipStrategyCard renders engine-reported pause state (t_9243cd53)'
     expect(statusCalls).toBeGreaterThanOrEqual(2)
     expect(screen.getByRole('button', { name: /start/i })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /^pause$/i })).toBeNull()
+  })
+
+  it('the fresh control-plane row outranks a stale cached /api/status (12s adapter cache)', async () => {
+    // Live defect found during the 5s verification: /api/status is cached
+    // ~12s on the adapter, so right after a resume it still says
+    // paused: true while the control-plane row already says paused: false.
+    // The fresh row must win or the card shows Paused for up to ~16s.
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/api/decisions/latest')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) })
+      }
+      if (url.includes('/api/nofx/strategies')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              strategies: [{ id: 'strat-1', name: 'Coinflip', paused: false }],
+            }),
+        })
+      }
+      // stale adapter-mouth cache: still says paused (pre-resume)
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve(engineStatusPayload()),
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<CoinflipStrategyCard token="tok" />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^pause$/i })).toBeTruthy()
+    })
+  })
+
+  it('renders the toggle response paused immediately — before the post-toggle refetch lands', async () => {
+    // The engine word arrives with the POST response itself; the card must
+    // not wait for the refetch (or a 5s poll) to show it. Mount resolves
+    // normally (Running); the post-toggle refetch hangs so ONLY the
+    // response can have driven the Start render.
+    let statusCalls = 0
+    const resolvingMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes('/api/nofx/strategies') && init?.method === 'POST') {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ id: 'strat-1', paused: true }),
+        })
+      }
+      if (url.includes('/api/nofx/strategies')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              strategies: [{ id: 'strat-1', name: 'Coinflip', paused: false }],
+            }),
+        })
+      }
+      if (url.includes('/api/decisions/latest')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) })
+      }
+      statusCalls += 1
+      if (statusCalls === 1) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve(engineStatusPayload({ paused: false, strategy_state: 'running' })),
+        })
+      }
+      // post-toggle refetch: engine truth (paused) — arrives LATE
+      return new Promise(() => {})
+    })
+    vi.stubGlobal('fetch', resolvingMock)
+
+    render(<CoinflipStrategyCard token="tok" />)
+
+    const pauseBtn = await screen.findByRole('button', { name: /^pause$/i })
+    fireEvent.click(pauseBtn)
+
+    // the response's paused: true renders Start without the refetch
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /start/i })).toBeTruthy()
+    })
   })
 })

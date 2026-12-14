@@ -89,16 +89,36 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
       })
       if (data.title) setTitle(data.title)
 
+      // ALG-3481: resolve the strategy_id from /api/nofx/strategies (control
+      // plane config). The row ALSO carries the engine's `paused` boolean —
+      // and unlike /api/status (adapter mouth, 12s cache: ttl=12.0) it is
+      // served FRESH, so it is the honest fast path for the Run/Paused render.
+      let coinflipRow: { id: string; paused?: unknown } | null = null
+      const listRes = await fetch(`${API_BASE}/api/nofx/strategies`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      if (listRes.ok) {
+        const list = await listRes.json()
+        const rows: any[] = Array.isArray(list) ? list : list.strategies || []
+        coinflipRow =
+          rows.find(
+            (s2: any) => (s2.name || '').toLowerCase().includes('coinflip'),
+          ) ?? null
+        if (coinflipRow) setStrategyId(coinflipRow.id)
+      }
+
       // t_9243cd53 (pause split B): the Run/Paused render derives from the
-      // ENGINE-reported `paused` boolean (delivered by pause split A in this
-      // payload). When the boolean is absent (older engine build) the engine's
-      // `strategy_state` string is the fallback — both are the engine's word.
-      // NEVER process liveness: the worker process stays alive (worker.state
-      // 'ready', fresh heartbeat) while the strategy is paused.
+      // ENGINE-reported `paused` boolean (delivered by pause split A), NEVER
+      // process liveness: the worker process stays alive (worker.state
+      // 'ready', fresh heartbeat) while the strategy is paused. Precedence is
+      // freshness: control-plane row (no cache) → /api/status boolean →
+      // /api/status strategy_state string. Every rung is the engine's word.
+      const rowPaused =
+        typeof coinflipRow?.paused === 'boolean' ? coinflipRow.paused : null
+      const statusPaused =
+        typeof data.paused === 'boolean' ? data.paused : null
       const enginePaused =
-        typeof data.paused === 'boolean'
-          ? data.paused
-          : data.strategy_state !== 'running'
+        rowPaused ?? statusPaused ?? data.strategy_state !== 'running'
       setEnabled(!enginePaused)
 
       // recent decisions from the adapter (engine decisions, newest first)
@@ -120,19 +140,6 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
           })
         }
         setStats((prev) => (prev ? { ...prev, recentDecisions: recent } : prev))
-      }
-
-      // ALG-3481: the toggle stays a control-plane command — resolve the
-      // strategy_id from /api/nofx/strategies (control plane config).
-      const listRes = await fetch(`${API_BASE}/api/nofx/strategies`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      if (listRes.ok) {
-        const list = await listRes.json()
-        const coinflip = (list.strategies || []).find((s2: any) =>
-          (s2.name || '').toLowerCase().includes('coinflip')
-        )
-        if (coinflip) setStrategyId(coinflip.id)
       }
     } catch (err) {
       onError?.(err instanceof Error ? err.message : 'Failed to load')
@@ -173,7 +180,12 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
             (enabled ? 'Deactivation failed' : 'Activation failed')
         )
       }
-      setEnabled(!enabled)
+      // split A serves the FRESH engine word in the toggle response body —
+      // the /api/status adapter mouth can lag ~12s behind via its cache, so
+      // the response's `paused` is the honest immediate render (optimistic
+      // flip only if the build predates that field).
+      const body = await res.json().catch(() => ({} as Record<string, unknown>))
+      setEnabled(typeof body.paused === 'boolean' ? !body.paused : !enabled)
       await fetchLive()
     } catch (err) {
       onError?.(err instanceof Error ? err.message : 'Toggle failed')
