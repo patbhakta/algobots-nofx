@@ -1,26 +1,33 @@
-// t_d7c62f3e honest pause (unit test): the strategy card's Run/Paused state
-// derives from the ENGINE-reported field (`strategy_state` served by the
-// adapter mouth from /demo/api/engine/status), never from process
-// liveness. The legacy `is_running` flag (worker process alive) is served
-// alongside it — when the two disagree, the engine's word wins. This is
-// exactly the live bug the card kills: worker process alive after pause,
-// UI still green.
+// t_9243cd53 (pause split B) unit test: the CoinflipStrategyCard's
+// Run/Paused render derives from the ENGINE-reported `paused` boolean
+// served in /api/status (delivered by pause split A), never from process
+// liveness. The legacy `is_running` flag / live worker heartbeat describe
+// the worker PROCESS — the process stays alive ('ready', fresh heartbeat)
+// while the strategy is paused, which is exactly the live bug this kills:
+// pause stopped decisions at 01:45:28Z Dec 13 yet the UI showed running.
+// Repo test law is vitest + React Testing Library.
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CoinflipStrategyCard } from './CoinflipStrategyCard'
 
 const NOW_S = Math.floor(Date.now() / 1000)
 
+// A live worker PROCESS: running flag true, 'ready' state, fresh heartbeat.
+// The engine word (`paused`) is the ONLY field that says the strategy stopped.
+const liveProcess = {
+  is_running: true,
+  engine_worker_state: 'ready',
+  worker: { account: 'coin', state: 'ready', pid: 4242, last_heartbeat: NOW_S },
+}
+
 function engineStatusPayload(overrides: Record<string, unknown> = {}) {
   return {
     trader_id: 'coinflip-kxbtc',
     trader_name: 'Coinflip (KXBTC 15m)',
-    // legacy liveness-style field: the worker PROCESS is alive
-    is_running: true,
-    // the engine-reported truth
+    ...liveProcess,
+    // the engine-reported truth (split A contract)
+    paused: true,
     strategy_state: 'paused',
-    engine_worker_state: 'paused',
-    worker: { account: 'coin', state: 'paused', pid: 4242, last_heartbeat: NOW_S },
     strategy: {
       id: 'coin',
       name: 'Coinflip',
@@ -46,16 +53,12 @@ function engineStatusPayload(overrides: Record<string, unknown> = {}) {
 function statusFetchMock(overrides: Record<string, unknown> = {}) {
   return vi.fn().mockImplementation((url: string) => {
     if (url.includes('/api/decisions/latest')) {
-      return Promise.resolve({
-        ok: true,
-        json: () => Promise.resolve([]),
-      })
+      return Promise.resolve({ ok: true, json: () => Promise.resolve([]) })
     }
     if (url.includes('/api/nofx/strategies')) {
       return Promise.resolve({
         ok: true,
-        json: () =>
-          Promise.resolve({ strategies: [{ id: 'strat-1', name: 'Coinflip' }] }),
+        json: () => Promise.resolve({ strategies: [{ id: 'strat-1', name: 'Coinflip' }] }),
       })
     }
     // ONE data fetch: /api/status — the adapter mouth, engine truth
@@ -66,30 +69,35 @@ function statusFetchMock(overrides: Record<string, unknown> = {}) {
   })
 }
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
 
-describe('CoinflipStrategyCard honest pause (t_d7c62f3e)', () => {
-  it('shows Paused from engine strategy_state even while the process-liveness flag says running', async () => {
+describe('CoinflipStrategyCard renders engine-reported pause state (t_9243cd53)', () => {
+  it('shows Paused from the engine `paused` boolean while every process-liveness signal says running', async () => {
+    // paused: true (engine actor stopped deciding) BUT is_running: true,
+    // worker.state 'ready', fresh heartbeat — the process is alive. The
+    // card must show Paused: Start button, no Pause button, engine word.
     const fetchMock = statusFetchMock()
     vi.stubGlobal('fetch', fetchMock)
 
     render(<CoinflipStrategyCard token="tok" />)
 
-    // is_running: true (process alive) BUT strategy_state: 'paused'
-    // (the engine actor stopped deciding) -> the card must show Paused:
-    // the Start button (not Pause) and the engine worker state 'paused'.
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /start/i })).toBeTruthy()
     })
     expect(screen.queryByRole('button', { name: /^pause$/i })).toBeNull()
-    expect(screen.getByText('paused')).toBeTruthy() // Worker tile: engine word
+    // Worker tile still reports the PROCESS ('ready' + fresh heartbeat) —
+    // the engine's paused boolean flips only the strategy Run/Paused render.
+    expect(screen.getByText('ready')).toBeTruthy()
   })
 
-  it('shows Running only when the engine says running', async () => {
+  it('shows Running only when the engine reports paused: false', async () => {
     const fetchMock = statusFetchMock({
+      paused: false,
       strategy_state: 'running',
-      engine_worker_state: 'ready',
-      worker: { account: 'coin', state: 'ready', pid: 4242, last_heartbeat: NOW_S },
     })
     vi.stubGlobal('fetch', fetchMock)
 
@@ -98,26 +106,50 @@ describe('CoinflipStrategyCard honest pause (t_d7c62f3e)', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /^pause$/i })).toBeTruthy()
     })
-    expect(screen.getByText('ready')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /start/i })).toBeNull()
   })
 
-  it('re-reads the engine word right after the toggle command — the flip is one fetch away, not one 15s poll', async () => {
-    // first fetch: running. After the deactivate POST: the engine's status
-    // endpoint already reports paused (the durable pause intent flips it
-    // immediately) — the card refetches at once and flips within seconds.
-    const running = engineStatusPayload({
-      strategy_state: 'running',
-      engine_worker_state: 'ready',
-      worker: { account: 'coin', state: 'ready', pid: 4242, last_heartbeat: NOW_S },
+  it('boolean wins over the strategy_state string when the engine serves both', async () => {
+    // split A contract edge: paused: false delivered while the string field
+    // lags (still 'paused') — the boolean is the engine's authoritative word.
+    const fetchMock = statusFetchMock({
+      paused: false,
+      strategy_state: 'paused',
     })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<CoinflipStrategyCard token="tok" />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^pause$/i })).toBeTruthy()
+    })
+  })
+
+  it('falls back to the engine strategy_state string when the boolean is absent (older engine build)', async () => {
+    const fetchMock = statusFetchMock({
+      paused: undefined,
+      strategy_state: 'running',
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<CoinflipStrategyCard token="tok" />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^pause$/i })).toBeTruthy()
+    })
+  })
+
+  it('re-reads the engine word right after the toggle command — one fetch away, not one poll', async () => {
+    // first fetch: running. After the deactivate POST the engine already
+    // reports paused: true — the card refetches at once and flips.
+    const running = engineStatusPayload({ paused: false, strategy_state: 'running' })
     const paused = engineStatusPayload()
     let statusCalls = 0
     const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
       if (url.includes('/api/nofx/strategies') && !init?.method) {
         return Promise.resolve({
           ok: true,
-          json: () =>
-            Promise.resolve({ strategies: [{ id: 'strat-1', name: 'Coinflip' }] }),
+          json: () => Promise.resolve({ strategies: [{ id: 'strat-1', name: 'Coinflip' }] }),
         })
       }
       if (url.includes('/api/nofx/strategies') && init?.method === 'POST') {
@@ -137,11 +169,10 @@ describe('CoinflipStrategyCard honest pause (t_d7c62f3e)', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    const user = { click: (el: HTMLElement) => fireEvent.click(el) }
     render(<CoinflipStrategyCard token="tok" />)
 
     const pauseBtn = await screen.findByRole('button', { name: /^pause$/i })
-    await user.click(pauseBtn)
+    fireEvent.click(pauseBtn)
 
     // the engine mouth already reports paused on the immediate refetch
     await waitFor(() => {
@@ -149,5 +180,44 @@ describe('CoinflipStrategyCard honest pause (t_d7c62f3e)', () => {
     })
     expect(fetchMock.mock.calls.filter(([u]) => String(u).includes('/api/status')).length)
       .toBeGreaterThanOrEqual(2)
+  })
+
+  it('polls the engine at a 5s cadence — a pause triggered outside the card is on screen within 5s', async () => {
+    // no toggle: the engine flips paused on its own (e.g. paused from the
+    // control plane elsewhere). The card's poll must pick it up within 5s.
+    const running = engineStatusPayload({ paused: false, strategy_state: 'running' })
+    const paused = engineStatusPayload()
+    let statusCalls = 0
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/api/decisions/latest')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) })
+      }
+      if (url.includes('/api/nofx/strategies')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ strategies: [{ id: 'strat-1', name: 'Coinflip' }] }),
+        })
+      }
+      statusCalls += 1
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve(statusCalls === 1 ? running : paused),
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    vi.useFakeTimers()
+
+    render(<CoinflipStrategyCard token="tok" />)
+
+    // initial load: Running
+    await vi.advanceTimersByTimeAsync(0)
+    expect(screen.getByRole('button', { name: /^pause$/i })).toBeTruthy()
+    expect(statusCalls).toBe(1)
+
+    // engine pauses on its own — one 5s poll later the card shows Paused
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(statusCalls).toBeGreaterThanOrEqual(2)
+    expect(screen.getByRole('button', { name: /start/i })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^pause$/i })).toBeNull()
   })
 })

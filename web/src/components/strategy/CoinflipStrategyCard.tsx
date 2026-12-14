@@ -89,7 +89,17 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
       })
       if (data.title) setTitle(data.title)
 
-      setEnabled(data.strategy_state === 'running')
+      // t_9243cd53 (pause split B): the Run/Paused render derives from the
+      // ENGINE-reported `paused` boolean (delivered by pause split A in this
+      // payload). When the boolean is absent (older engine build) the engine's
+      // `strategy_state` string is the fallback — both are the engine's word.
+      // NEVER process liveness: the worker process stays alive (worker.state
+      // 'ready', fresh heartbeat) while the strategy is paused.
+      const enginePaused =
+        typeof data.paused === 'boolean'
+          ? data.paused
+          : data.strategy_state !== 'running'
+      setEnabled(!enginePaused)
 
       // recent decisions from the adapter (engine decisions, newest first)
       const decRes = await fetch(`${API_BASE}/api/decisions/latest?limit=5`, {
@@ -133,7 +143,10 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
 
   useEffect(() => {
     fetchLive()
-    const interval = setInterval(fetchLive, 15000)
+    // t_9243cd53 (pause split B): poll at 5s so an engine-reported pause or
+    // resume — however it was triggered — is on screen within the 5s bound.
+    // The toggle's own immediate refetch stays the fast path.
+    const interval = setInterval(fetchLive, 5000)
     return () => clearInterval(interval)
   }, [fetchLive])
 

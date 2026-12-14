@@ -1,0 +1,5 @@
+allowBuilds:
+  esbuild: true
+# pnpm's persisted build-script approval (written by `pnpm approve-builds
+# --all`): esbuild's postinstall is allowed so plain `pnpm install`
+# bootstraps this worktree for verification runs.
