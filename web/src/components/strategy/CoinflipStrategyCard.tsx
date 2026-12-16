@@ -11,12 +11,18 @@ import {
   TrendingDown,
 } from 'lucide-react'
 
+import {
+  composedStrategyTitle,
+  marketPartsFromStatus,
+  strategyLabel,
+  venueLabel,
+} from '../../lib/strategyTitle'
+
 const API_BASE = import.meta.env.VITE_API_BASE || ''
 
 interface CoinflipParams {
   qty: number
   windowTiming: 'begin' | 'middle' | 'end'
-  series: '15m' | '5m'
 }
 
 interface LiveStats {
@@ -49,12 +55,11 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
   const [params, setParams] = useState<CoinflipParams>({
     qty: 1,
     windowTiming: 'middle',
-    series: '5m',
   })
   const [stats, setStats] = useState<LiveStats | null>(null)
-  // engine-served strategy identity (t_1d0e36e5 title law: compose from
-  // /api/status title/strategy fields — never a hardcoded literal)
-  const [title, setTitle] = useState<{ venue: string; series: string; ticker: string; name: string } | null>(null)
+  // Engine-served strategy identity: /api/status `title` {venue, series,
+  // ticker, name}. The card only formats it (shared builder) — never derives.
+  const [status, setStatus] = useState<{ title?: Record<string, unknown> | null } | null>(null)
   const [loading, setLoading] = useState(true)
   const [toggling, setToggling] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
@@ -87,7 +92,7 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
         heartbeatAgeS,
         recentDecisions: [],
       })
-      if (data.title) setTitle(data.title)
+      setStatus({ title: data.title ?? null })
 
       // ALG-3481: resolve the strategy_id from /api/nofx/strategies (control
       // plane config). The row ALSO carries the engine's `paused` boolean —
@@ -194,6 +199,13 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
     }
   }
 
+  const market = marketPartsFromStatus(status)
+  const engineName = typeof status?.title?.name === 'string' ? status.title.name : null
+  const engineSeries = market?.series || null
+  // Before the engine names the strategy, the card's own identity key is the
+  // only honest label (it is the card for that strategy row).
+  const cardTitle = composedStrategyTitle(market, strategyLabel(engineName ?? 'coinflip'))
+
   if (loading) {
     return (
       <div className="flex h-64 items-center justify-center rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg-lighter">
@@ -217,16 +229,11 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
           </div>
           <div>
             <h3 className="text-base font-semibold text-nofx-text">
-              {title
-                ? `${title.venue} ${title.ticker} ${
-                    (title.series || params.series) === '15m'
-                      ? '15-minute'
-                      : '5-minute'
-                  } ${title.name}`
-                : 'Coinflip'}
+              {cardTitle}
             </h3>
             <p className="mt-0.5 text-xs text-nofx-text-muted">
-              Random yes/no each window · paper venue · real Kalshi prices
+              Random yes/no each window · paper venue · real{' '}
+              {market?.venue ? `${venueLabel(market.venue)} prices` : 'market prices'}
             </p>
           </div>
         </div>
@@ -308,24 +315,19 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
                 <option value="end">End of window</option>
               </select>
             </label>
-            <label className="space-y-2">
-              <span className="text-xs font-medium text-nofx-text-muted">
-                Series
-              </span>
-              <select
-                value={params.series}
-                onChange={(e) =>
-                  setParams({
-                    ...params,
-                    series: e.target.value as '15m' | '5m',
-                  })
-                }
-                className="w-full rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg px-3 py-2 text-sm text-nofx-text"
-              >
-                <option value="15m">15-minute (KXBTC15M)</option>
-                <option value="5m">5-minute (KXBTC5M)</option>
-              </select>
-            </label>
+            {engineSeries && (
+              <div className="space-y-2">
+                <span className="block text-xs font-medium text-nofx-text-muted">
+                  Series
+                </span>
+                <div
+                  className="w-full rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg px-3 py-2 text-sm text-nofx-text"
+                  title="Reported by the engine"
+                >
+                  {engineSeries}
+                </div>
+              </div>
+            )}
           </div>
           <p className="mt-3 text-xs text-nofx-text-muted">
             Window timing affects results — beginning has different market

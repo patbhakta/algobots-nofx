@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Activity, Loader2, RefreshCw, ShieldAlert, Wallet } from 'lucide-react'
 import { heartbeatAgeSeconds, type EngineWorker } from '../../lib/engineStatus'
+import {
+  composedStrategyTitle,
+  marketPartsFromStatus,
+  strategyLabel,
+} from '../../lib/strategyTitle'
 
 const API_BASE = import.meta.env.VITE_API_BASE || ''
 
@@ -12,12 +17,12 @@ export interface ArmMeta {
   blurb: string
 }
 
-// No hardcoded timeframe/venue literals: the coin arm's display name is
-// composed from the engine status title payload (t_6eeb0769 + t_1d0e36e5 —
-// one source). The static entry is only the pre-fetch fallback.
+// Static names carry no market claim: they are strategy labels from the
+// shared builder. The coin arm's live display name composes from the
+// engine-served /api/status title (see armName).
 export const ARMS: ArmMeta[] = [
-  { id: 'coin', name: 'Coinflip — Kalshi BTC', blurb: 'Random YES/NO each offering — the control group.' },
-  { id: 'patb', name: 'PatB Probability V3', blurb: 'Your probability strategy (Pine source preserved) — conversion in progress.' },
+  { id: 'coin', name: strategyLabel('coinflip'), blurb: 'Random YES/NO each offering — the control group.' },
+  { id: 'patb', name: strategyLabel('patb'), blurb: 'Your probability strategy (Pine source preserved) — conversion in progress.' },
 ]
 
 // /api/status passthrough of the engine /demo/api/engine/status payload
@@ -35,7 +40,7 @@ interface EngineStatus {
     symbol: string
     scan_interval?: string
   }
-  title?: { venue: string; series: string; ticker: string; name: string }
+  title?: { venue?: string; series?: string; ticker?: string; name?: string } | null
   stats?: {
     fills: number
     wins: number
@@ -73,9 +78,10 @@ function pct(n: number): string {
 
 function armName(meta: ArmMeta, status: EngineStatus | null): string {
   if (meta.id !== 'coin') return meta.name
-  const t = status?.title
-  if (!t) return meta.name
-  return `${t.name} — ${t.venue} ${t.series}${t.ticker}`
+  return composedStrategyTitle(
+    marketPartsFromStatus(status),
+    status?.title?.name || meta.name
+  )
 }
 
 function ArmCard({

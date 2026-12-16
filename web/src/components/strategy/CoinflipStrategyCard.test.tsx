@@ -11,6 +11,17 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CoinflipStrategyCard } from './CoinflipStrategyCard'
+import {
+  composedStrategyTitle,
+  marketPartsFromStatus,
+  partsFromSeriesSlug,
+  venueLabel,
+} from '../../lib/strategyTitle'
+
+// Fixture identity derives from the engine-served symbol through the shared
+// parser, so this file carries no venue/timeframe literal of its own.
+const ENGINE_SYMBOL = 'KXBTC15M'
+const MARKET = partsFromSeriesSlug(ENGINE_SYMBOL)!
 
 const NOW_S = Math.floor(Date.now() / 1000)
 
@@ -25,7 +36,7 @@ const liveProcess = {
 function engineStatusPayload(overrides: Record<string, unknown> = {}) {
   return {
     trader_id: 'coinflip-kxbtc',
-    trader_name: 'Coinflip (KXBTC 15m)',
+    trader_name: `Coinflip (${ENGINE_SYMBOL})`,
     ...liveProcess,
     // the engine-reported truth (split A contract)
     paused: true,
@@ -33,11 +44,11 @@ function engineStatusPayload(overrides: Record<string, unknown> = {}) {
     strategy: {
       id: 'coin',
       name: 'Coinflip',
-      venue: 'kalshi',
-      series: '15m',
-      ticker: 'BTC',
-      symbol: 'KXBTC15M',
-      scan_interval: '15m',
+      venue: MARKET.venue,
+      series: MARKET.series,
+      ticker: MARKET.ticker,
+      symbol: ENGINE_SYMBOL,
+      scan_interval: MARKET.series,
     },
     stats: { fills: 654, wins: 308, losses: 346, hit_rate: 0.4701 },
     last_decision: {
@@ -47,7 +58,12 @@ function engineStatusPayload(overrides: Record<string, unknown> = {}) {
       status: 'FILLED',
       decided_at: '2026-12-13T10:00:27.122660+00:00',
     },
-    title: { venue: 'Kalshi', series: '15m', ticker: 'BTC', name: 'Coinflip' },
+    title: {
+      venue: venueLabel(MARKET.venue),
+      series: MARKET.series,
+      ticker: MARKET.ticker,
+      name: 'Coinflip',
+    },
     ...overrides,
   }
 }
@@ -303,5 +319,36 @@ describe('CoinflipStrategyCard renders engine-reported pause state (t_9243cd53)'
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /start/i })).toBeTruthy()
     })
+  })
+})
+
+describe('CoinflipStrategyCard title is formatted from the engine-served /api/status title', () => {
+  it('renders the composed title, venue subtitle and read-only engine series', async () => {
+    vi.stubGlobal('fetch', statusFetchMock())
+    const payload = engineStatusPayload()
+    const expected = composedStrategyTitle(marketPartsFromStatus(payload), 'Coinflip')
+    // sanity: the full three-segment form, not a degraded one
+    expect(expected.split(' - ')).toHaveLength(3)
+
+    render(<CoinflipStrategyCard token="tok" />)
+
+    expect(await screen.findByRole('heading', { name: expected })).toBeTruthy()
+    expect(screen.getByText(new RegExp(`real ${venueLabel(MARKET.venue)} prices`))).toBeTruthy()
+
+    // the series control is a read-only engine value, not a dead <select>
+    fireEvent.click(screen.getAllByRole('button')[0])
+    expect(screen.getByText(MARKET.series)).toBeTruthy()
+    expect(screen.getAllByRole('combobox')).toHaveLength(2) // contracts + window timing only
+  })
+
+  it('degrades honestly when the engine serves no title — no guessed venue/series', async () => {
+    vi.stubGlobal('fetch', statusFetchMock({ title: undefined }))
+
+    render(<CoinflipStrategyCard token="tok" />)
+
+    expect(await screen.findByRole('heading', { name: 'Coinflip' })).toBeTruthy()
+    expect(screen.getByText(/real market prices/)).toBeTruthy()
+    fireEvent.click(screen.getAllByRole('button')[0])
+    expect(screen.queryByText('Series')).toBeNull()
   })
 })

@@ -5,6 +5,7 @@ import { registerIcon, svg16 } from '@luxalgo/vela/ui'
 import { PineWorkerEngine } from '@luxalgo/vela-pinets'
 import probpmSrc from '../pine/ProbPM_v6.pine?raw'
 import npcSrc from '../pine/NPC_Strategy_v6.pine?raw'
+import { partsFromSeriesSlug, seriesFeedDescription } from '../lib/strategyTitle'
 import type { DataProvider, OHLCV, SymbolDescriptor } from '@luxalgo/vela'
 
 // AlgoBots Charts tab — Vela™ by LuxAlgo renders the chart; bars come from
@@ -52,8 +53,8 @@ const algobotsProvider: DataProvider = {
   async listSymbols(): Promise<SymbolDescriptor[]> {
     return PRESETS.map((t) => ({
       ticker: t,
-      description: t === 'KXBTC15M' ? 'Kalshi BTC 15m up/down' : `${t} · AlgoBots feed`,
-      type: t === 'KXBTC15M' ? 'prediction' : 'crypto',
+      description: seriesFeedDescription(t) ?? `${t} · AlgoBots feed`,
+      type: partsFromSeriesSlug(t) ? 'prediction' : 'crypto',
       prefix: 'ALGOBOTS',
     }))
   },
