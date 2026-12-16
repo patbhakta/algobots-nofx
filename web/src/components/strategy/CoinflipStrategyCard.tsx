@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { heartbeatAgeSeconds } from '../../lib/engineStatus'
 import {
   Activity,
@@ -44,7 +44,9 @@ interface Props {
 }
 
 export function CoinflipStrategyCard({ token, onError }: Props) {
-  const [enabled, setEnabled] = useState(false)
+  // t_bdd10a39 (committee note 2): null = UNKNOWN — the engine's word has
+  // not arrived and we NEVER infer it. boolean = the engine's word.
+  const [enabled, setEnabled] = useState<boolean | null>(null)
   const [strategyId, setStrategyId] = useState<string | null>(null)
   const [params, setParams] = useState<CoinflipParams>({
     qty: 1,
@@ -58,15 +60,39 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
   const [loading, setLoading] = useState(true)
   const [toggling, setToggling] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  // t_bdd10a39 (committee note 1) race guard: monotonic request counter
+  // (last writer wins) + toggle-in-flight flag. A poll started BEFORE a
+  // toggle must never resolve after it and setEnabled() with its stale
+  // pre-toggle value — handleToggle bumps the counter, so any fetch whose
+  // seq is no longer current abandons its state writes; and no poll runs
+  // at all while a toggle command is in flight.
+  const seqRef = useRef(0)
+  const togglingRef = useRef(false)
 
   const fetchLive = useCallback(async () => {
     if (!token) return
+    if (togglingRef.current) return
+    const seq = ++seqRef.current
     try {
+      // t_bdd10a39 (committee note 3): the three per-tick fetches are
+      // independent — one parallel round trip, not three sequential awaits.
+      const [res, listRes, decRes] = await Promise.all([
+        fetch(`${API_BASE}/api/status`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        fetch(`${API_BASE}/api/nofx/strategies`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        fetch(`${API_BASE}/api/decisions/latest?limit=5`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+      ])
+      // stale by now? a newer fetch (the toggle's own refetch, or a later
+      // poll) owns the state — abandon every write below.
+      if (seqRef.current !== seq) return
+
       // ONE data fetch: /api/status (the adapter is the engine mouth —
       // strategy_state, stats and title all come from /demo/api/engine/status)
-      const res = await fetch(`${API_BASE}/api/status`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
       if (!res.ok) throw new Error('Failed to fetch live data')
       const data = await res.json()
 
@@ -94,16 +120,26 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
       // and unlike /api/status (adapter mouth, 12s cache: ttl=12.0) it is
       // served FRESH, so it is the honest fast path for the Run/Paused render.
       let coinflipRow: { id: string; paused?: unknown } | null = null
-      const listRes = await fetch(`${API_BASE}/api/nofx/strategies`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
       if (listRes.ok) {
         const list = await listRes.json()
+        if (seqRef.current !== seq) return
         const rows: any[] = Array.isArray(list) ? list : list.strategies || []
+        // t_bdd10a39 (committee note 4): a bare name-substring match is
+        // fragile once multiple coinflip strategies exist — the engine's own
+        // strategy id and an exact name match outrank the substring.
+        const engineStrategyId =
+          typeof data.strategy?.id === 'string' ? data.strategy.id : null
         coinflipRow =
           rows.find(
+            (s2: any) => engineStrategyId && s2.id === engineStrategyId,
+          ) ??
+          rows.find(
+            (s2: any) => (s2.name || '').toLowerCase() === 'coinflip',
+          ) ??
+          rows.find(
             (s2: any) => (s2.name || '').toLowerCase().includes('coinflip'),
-          ) ?? null
+          ) ??
+          null
         if (coinflipRow) setStrategyId(coinflipRow.id)
       }
 
@@ -117,16 +153,25 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
         typeof coinflipRow?.paused === 'boolean' ? coinflipRow.paused : null
       const statusPaused =
         typeof data.paused === 'boolean' ? data.paused : null
-      const enginePaused =
-        rowPaused ?? statusPaused ?? data.strategy_state !== 'running'
-      setEnabled(!enginePaused)
+      // t_bdd10a39 (committee note 2): no UI-side inference. The old
+      // `?? data.strategy_state !== 'running'` rung INFERRED Paused from any
+      // non-running string. Only the engine's literal words count now: the
+      // booleans, or a strategy_state that says 'paused'/'running' outright.
+      // Anything else renders UNKNOWN (enabled === null) — never a guess.
+      const enginePaused: boolean | null =
+        rowPaused ??
+        statusPaused ??
+        (data.strategy_state === 'paused'
+          ? true
+          : data.strategy_state === 'running'
+            ? false
+            : null)
+      setEnabled(enginePaused === null ? null : !enginePaused)
 
       // recent decisions from the adapter (engine decisions, newest first)
-      const decRes = await fetch(`${API_BASE}/api/decisions/latest?limit=5`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
       if (decRes.ok) {
         const records = await decRes.json()
+        if (seqRef.current !== seq) return
         const recent: LiveStats['recentDecisions'] = []
         for (const rec of Array.isArray(records) ? records : []) {
           const d = rec?.decisions?.[0]
@@ -163,6 +208,11 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
       return
     }
     setToggling(true)
+    // t_bdd10a39 (committee note 1): invalidate every in-flight poll (its
+    // data predates this command) and block new ones until the command's
+    // own refetch has run.
+    togglingRef.current = true
+    seqRef.current++
     try {
       // ON = activate coinflip. OFF = deactivate (ALG-3481): stops the coin
       // paper worker and records a durable pause intent.
@@ -182,14 +232,19 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
       }
       // split A serves the FRESH engine word in the toggle response body —
       // the /api/status adapter mouth can lag ~12s behind via its cache, so
-      // the response's `paused` is the honest immediate render (optimistic
-      // flip only if the build predates that field).
+      // the response's `paused` is the honest immediate render.
+      // t_bdd10a39 (committee note 2): when the response LACKS `paused` we
+      // HOLD state — the old `: !enabled` optimistic flip was UI-side
+      // inference. The immediate fetchLive below is the arbiter.
       const body = await res.json().catch(() => ({} as Record<string, unknown>))
-      setEnabled(typeof body.paused === 'boolean' ? !body.paused : !enabled)
+      if (typeof body.paused === 'boolean') setEnabled(!body.paused)
+      // let polls run again, then read the engine's word at once
+      togglingRef.current = false
       await fetchLive()
     } catch (err) {
       onError?.(err instanceof Error ? err.message : 'Toggle failed')
     } finally {
+      togglingRef.current = false
       setToggling(false)
     }
   }
@@ -249,21 +304,31 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
           <button
             type="button"
             onClick={handleToggle}
-            disabled={toggling || !strategyId}
+            disabled={toggling || !strategyId || enabled === null}
+            title={
+              enabled === null
+                ? 'Engine has not reported a state yet'
+                : undefined
+            }
             className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-50 ${
-              enabled
-                ? 'bg-nofx-danger/20 text-nofx-danger hover:bg-nofx-danger/30'
-                : 'bg-nofx-success text-nofx-bg hover:bg-nofx-success/90'
+              enabled === null
+                ? 'bg-nofx-bg-deeper text-nofx-text-muted'
+                : enabled
+                  ? 'bg-nofx-danger/20 text-nofx-danger hover:bg-nofx-danger/30'
+                  : 'bg-nofx-success text-nofx-bg hover:bg-nofx-success/90'
             }`}
           >
             {toggling ? (
               <Loader2 className="h-4 w-4 animate-spin" />
+            ) : enabled === null ? (
+              <Activity className="h-4 w-4" />
             ) : enabled ? (
               <Pause className="h-4 w-4" />
             ) : (
               <Play className="h-4 w-4" />
             )}
-            {enabled ? 'Pause' : 'Start'}
+            {/* t_bdd10a39: null renders Unknown — never an inferred state */}
+            {enabled === null ? 'Unknown' : enabled ? 'Pause' : 'Start'}
           </button>
         </div>
       </div>

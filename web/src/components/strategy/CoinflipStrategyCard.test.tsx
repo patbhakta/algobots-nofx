@@ -8,7 +8,7 @@
 // paused, which is exactly the live bug this kills: pause stopped
 // decisions at 01:45:28Z Dec 13 yet the UI showed running.
 // Repo test law is vitest + React Testing Library.
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CoinflipStrategyCard } from './CoinflipStrategyCard'
 
@@ -303,5 +303,147 @@ describe('CoinflipStrategyCard renders engine-reported pause state (t_9243cd53)'
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /start/i })).toBeTruthy()
     })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// t_bdd10a39 (committee follow-up on the split B verdict): poll in-flight
+// guard (note 1) + hold state until the engine's word — no UI-side
+// inference (note 2).
+// ---------------------------------------------------------------------------
+describe('CoinflipStrategyCard committee follow-up (t_bdd10a39)', () => {
+  it('a poll started BEFORE the toggle cannot resolve after it and stamp stale pre-toggle state', async () => {
+    // the exact committee race: the 5s poll grabs PRE-toggle data (running)
+    // but its /api/status response is slow; the toggle lands in between with
+    // the engine's fresh word (paused: true). When the stale poll finally
+    // resolves, its write must be discarded — the card stays on the word.
+    const running = engineStatusPayload({ paused: false, strategy_state: 'running' })
+    const pausedWord = engineStatusPayload()
+    let statusCalls = 0
+    let latePollResolve!: (v: unknown) => void
+    const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes('/api/nofx/strategies') && init?.method === 'POST') {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ id: 'strat-1', paused: true }),
+        })
+      }
+      if (url.includes('/api/nofx/strategies')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ strategies: [{ id: 'strat-1', name: 'Coinflip' }] }),
+        })
+      }
+      if (url.includes('/api/decisions/latest')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) })
+      }
+      statusCalls += 1
+      if (statusCalls === 2) {
+        // the pre-toggle poll — resolves LATE, carrying pre-toggle data
+        return new Promise((resolve) => {
+          latePollResolve = resolve
+        })
+      }
+      // mount + the toggle's own immediate refetch: the engine's word
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve(statusCalls === 1 ? running : pausedWord),
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    vi.useFakeTimers()
+
+    render(<CoinflipStrategyCard token="tok" />)
+    await vi.advanceTimersByTimeAsync(0)
+    const pauseBtn = screen.getByRole('button', { name: /^pause$/i })
+
+    // the 5s poll goes in flight BEFORE the user toggles
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(statusCalls).toBe(2) // in flight, unresolved
+
+    // the user pauses; the response carries the engine word paused: true,
+    // and the toggle's own immediate refetch agrees
+    await act(async () => {
+      fireEvent.click(pauseBtn)
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(screen.getByRole('button', { name: /start/i })).toBeTruthy()
+
+    // NOW the stale pre-toggle poll resolves with running data — discarded
+    await act(async () => {
+      latePollResolve({ ok: true, json: () => Promise.resolve(running) })
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(screen.getByRole('button', { name: /start/i })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^pause$/i })).toBeNull()
+  })
+
+  it('toggle response WITHOUT the engine word holds state — no optimistic flip — until fetchLive returns', async () => {
+    // old-engine build: the POST response has no `paused`. The old code
+    // flipped ': !enabled' optimistically — UI-side inference. The card must
+    // HOLD its current render until the engine's word lands via the refetch.
+    const running = engineStatusPayload({ paused: false, strategy_state: 'running' })
+    const pausedWord = engineStatusPayload()
+    let statusCalls = 0
+    let lateRefetchResolve!: (v: unknown) => void
+    const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes('/api/nofx/strategies') && init?.method === 'POST') {
+        // old engine build: no engine word in the response body
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) })
+      }
+      if (url.includes('/api/nofx/strategies')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ strategies: [{ id: 'strat-1', name: 'Coinflip' }] }),
+        })
+      }
+      if (url.includes('/api/decisions/latest')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) })
+      }
+      statusCalls += 1
+      if (statusCalls === 2) {
+        // the post-toggle refetch: the engine's word arrives LATE
+        return new Promise((resolve) => {
+          lateRefetchResolve = resolve
+        })
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(running) })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<CoinflipStrategyCard token="tok" />)
+    const pauseBtn = await screen.findByRole('button', { name: /^pause$/i })
+    await act(async () => {
+      fireEvent.click(pauseBtn)
+    })
+
+    // HOLD: still the pre-toggle render — no optimistic Start
+    expect(screen.getByRole('button', { name: /^pause$/i })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /start/i })).toBeNull()
+
+    // the engine's word arrives via the refetch → now Start
+    await act(async () => {
+      lateRefetchResolve({ ok: true, json: () => Promise.resolve(pausedWord) })
+    })
+    expect(screen.getByRole('button', { name: /start/i })).toBeTruthy()
+  })
+
+  it('renders Unknown — never an inferred Paused — when no engine word exists', async () => {
+    // committee note 2: strategy_state 'not_started' with no boolean used to
+    // render Paused via the `!== 'running'` inference. The honest render is
+    // UNKNOWN: no Start, no Pause, and the toggle disabled (we cannot know
+    // which command activate/deactivate would be right).
+    const fetchMock = statusFetchMock({
+      paused: undefined,
+      strategy_state: 'not_started',
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<CoinflipStrategyCard token="tok" />)
+
+    const unknownBtn = await screen.findByRole('button', { name: /unknown/i })
+    expect(unknownBtn).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /start/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^pause$/i })).toBeNull()
   })
 })
