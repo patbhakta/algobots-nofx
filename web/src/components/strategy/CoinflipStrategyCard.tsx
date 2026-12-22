@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Activity,
   Loader2,
@@ -12,10 +12,60 @@ import {
 
 const API_BASE = import.meta.env.VITE_API_BASE || ''
 
+type WindowTiming = 'begin' | 'middle' | 'end'
+
 interface CoinflipParams {
-  qty: number
-  windowTiming: 'begin' | 'middle' | 'end'
-  series: '15m' | '5m'
+  windowTiming: WindowTiming
+  stake: number
+}
+
+interface StrategyRow {
+  id: string
+  name: string
+  description?: string
+  config?: Record<string, any>
+  studio?: { status?: string; error?: string; draft_id?: string } | null
+}
+
+interface Funds {
+  equity: number | null
+  venueBalance: number | null
+}
+
+// baseline.entry_delay_seconds <-> window timing (15-minute windows = 900s).
+const TIMING_DELAY: Record<WindowTiming, number> = {
+  begin: 0,
+  middle: 450,
+  end: 870,
+}
+
+function timingFromDelay(delay: unknown): WindowTiming {
+  const n = Number(delay)
+  if (!Number.isFinite(n)) return 'middle'
+  if (n <= 150) return 'begin'
+  if (n <= 600) return 'middle'
+  return 'end'
+}
+
+function paramsFromRow(row: StrategyRow): CoinflipParams {
+  const baseline = row.config?.baseline || {}
+  const stake = Number(baseline.stake)
+  return {
+    windowTiming: timingFromDelay(baseline.entry_delay_seconds),
+    stake: Number.isFinite(stake) && stake > 0 ? stake : 5,
+  }
+}
+
+function toNumberOrNull(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
+
+function apiError(data: any, fallback: string): string {
+  const raw = data?.detail ?? data?.error ?? data?.message
+  if (!raw) return fallback
+  return typeof raw === 'string' ? raw : JSON.stringify(raw)
 }
 
 interface LiveStats {
@@ -43,11 +93,19 @@ interface Props {
 export function CoinflipStrategyCard({ token, onError }: Props) {
   const [enabled, setEnabled] = useState(false)
   const [strategyId, setStrategyId] = useState<string | null>(null)
+  const [row, setRow] = useState<StrategyRow | null>(null)
   const [params, setParams] = useState<CoinflipParams>({
-    qty: 1,
     windowTiming: 'middle',
-    series: '5m',
+    stake: 5,
   })
+  const [savedParams, setSavedParams] = useState<CoinflipParams | null>(null)
+  const savedRef = useRef<CoinflipParams | null>(null)
+  const [funds, setFunds] = useState<Funds | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [saveResult, setSaveResult] = useState<{
+    ok: boolean
+    text: string
+  } | null>(null)
   const [stats, setStats] = useState<LiveStats | null>(null)
   const [loading, setLoading] = useState(true)
   const [toggling, setToggling] = useState(false)
@@ -62,7 +120,19 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
       if (!res.ok) throw new Error('Failed to fetch live data')
       const data = await res.json()
 
-      const decisions = data.decisions || []
+      // The live feed carries every arm; this card only reads the coin arm.
+      const decisions = (data.decisions || []).filter(
+        (d: any) => !d.strategy || d.strategy === 'coin'
+      )
+      const worker = (data.workers || []).find((w: any) => w.account === 'coin')
+      setFunds(
+        worker
+          ? {
+              equity: toNumberOrNull(worker.funds?.equity),
+              venueBalance: toNumberOrNull(worker.funds?.venue_balance),
+            }
+          : null
+      )
       const filled = decisions.filter(
         (d: any) => d.execution === 'FILLED'
       ).length
@@ -113,7 +183,21 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
         const coinflip = (list.strategies || []).find((s2: any) =>
           (s2.name || '').toLowerCase().includes('coinflip')
         )
-        if (coinflip) setStrategyId(coinflip.id)
+        if (coinflip) {
+          setStrategyId(coinflip.id)
+          setRow(coinflip)
+          const derived = paramsFromRow(coinflip)
+          // Don't clobber in-progress edits on the 15s poll.
+          const prev = savedRef.current
+          setParams((cur) =>
+            !prev ||
+            (cur.windowTiming === prev.windowTiming && cur.stake === prev.stake)
+              ? derived
+              : cur
+          )
+          savedRef.current = derived
+          setSavedParams(derived)
+        }
       }
     } catch (err) {
       onError?.(err instanceof Error ? err.message : 'Failed to load')
@@ -127,6 +211,61 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
     const interval = setInterval(fetchLive, 15000)
     return () => clearInterval(interval)
   }, [fetchLive])
+
+  const dirty =
+    !!savedParams &&
+    (params.windowTiming !== savedParams.windowTiming ||
+      params.stake !== savedParams.stake)
+  const stakeValid = Number.isFinite(params.stake) && params.stake >= 1
+
+  const handleSave = async () => {
+    if (!row || !token || !stakeValid) return
+    setSaving(true)
+    setSaveResult(null)
+    try {
+      const config = {
+        ...(row.config || {}),
+        baseline: {
+          ...(row.config?.baseline || {}),
+          entry_delay_seconds: TIMING_DELAY[params.windowTiming],
+          stake: params.stake.toFixed(2),
+        },
+      }
+      const res = await fetch(`${API_BASE}/api/nofx/strategies/${row.id}`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: row.name,
+          description: row.description || '',
+          config,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok)
+        throw new Error(apiError(data, `Save failed (${res.status})`))
+      const saved: StrategyRow = data?.strategy || data
+      const err = saved?.studio?.error || (saved as any)?.error
+      setSaveResult(
+        err
+          ? {
+              ok: false,
+              text: typeof err === 'string' ? err : JSON.stringify(err),
+            }
+          : { ok: true, text: saved?.studio?.status || 'saved' }
+      )
+      savedRef.current = null
+      await fetchLive()
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Save failed'
+      setSaveResult({ ok: false, text: msg })
+      onError?.(msg)
+    } finally {
+      setSaving(false)
+    }
+  }
 
   const handleToggle = async () => {
     if (!strategyId) {
@@ -183,8 +322,7 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
           </div>
           <div>
             <h3 className="text-base font-semibold text-nofx-text">
-              Kalshi BTC {params.series === '15m' ? '15-minute' : '5-minute'}{' '}
-              Coinflip
+              {row?.name || 'Kalshi BTC Coinflip'}
             </h3>
             <p className="mt-0.5 text-xs text-nofx-text-muted">
               Random yes/no each window · paper venue · real Kalshi prices
@@ -234,21 +372,18 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
           <div className="grid gap-4 sm:grid-cols-3">
             <label className="space-y-2">
               <span className="text-xs font-medium text-nofx-text-muted">
-                Contracts per trade
+                Stake per trade ($)
               </span>
-              <select
-                value={params.qty}
+              <input
+                type="number"
+                min={1}
+                step={0.5}
+                value={Number.isFinite(params.stake) ? params.stake : ''}
                 onChange={(e) =>
-                  setParams({ ...params, qty: Number(e.target.value) })
+                  setParams({ ...params, stake: parseFloat(e.target.value) })
                 }
                 className="w-full rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg px-3 py-2 text-sm text-nofx-text"
-              >
-                {[1, 2, 5, 10].map((q) => (
-                  <option key={q} value={q}>
-                    {q} contract{q > 1 ? 's' : ''}
-                  </option>
-                ))}
-              </select>
+              />
             </label>
             <label className="space-y-2">
               <span className="text-xs font-medium text-nofx-text-muted">
@@ -259,7 +394,7 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
                 onChange={(e) =>
                   setParams({
                     ...params,
-                    windowTiming: e.target.value as 'begin' | 'middle' | 'end',
+                    windowTiming: e.target.value as WindowTiming,
                   })
                 }
                 className="w-full rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg px-3 py-2 text-sm text-nofx-text"
@@ -269,24 +404,40 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
                 <option value="end">End of window</option>
               </select>
             </label>
-            <label className="space-y-2">
-              <span className="text-xs font-medium text-nofx-text-muted">
+            <div className="space-y-2">
+              <span className="block text-xs font-medium text-nofx-text-muted">
                 Series
               </span>
-              <select
-                value={params.series}
-                onChange={(e) =>
-                  setParams({
-                    ...params,
-                    series: e.target.value as '15m' | '5m',
-                  })
-                }
-                className="w-full rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg px-3 py-2 text-sm text-nofx-text"
+              {/* Kalshi has no 5-minute BTC series; KXBTC15M is the only one. */}
+              <span className="inline-flex rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg px-3 py-2 text-sm text-nofx-text">
+                15-minute · KXBTC15M
+              </span>
+            </div>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving || !row || !stakeValid || !dirty}
+              className="inline-flex items-center gap-2 rounded-lg bg-nofx-gold px-4 py-2 text-sm font-semibold text-nofx-bg disabled:opacity-50"
+            >
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              Save
+            </button>
+            {!stakeValid ? (
+              <span className="text-xs text-nofx-danger">
+                Stake must be at least $1
+              </span>
+            ) : null}
+            {saveResult ? (
+              <span
+                className={`text-xs ${
+                  saveResult.ok ? 'text-nofx-success' : 'text-nofx-danger'
+                }`}
               >
-                <option value="15m">15-minute (KXBTC15M)</option>
-                <option value="5m">5-minute (KXBTC5M)</option>
-              </select>
-            </label>
+                {saveResult.ok ? `Status: ${saveResult.text}` : saveResult.text}
+              </span>
+            ) : null}
           </div>
           <p className="mt-3 text-xs text-nofx-text-muted">
             Window timing affects results — beginning has different market
@@ -295,7 +446,7 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
         </div>
       )}
 
-      <div className="grid gap-px bg-[rgba(25,36,52,0.14)] sm:grid-cols-4">
+      <div className="grid gap-px bg-[rgba(25,36,52,0.14)] sm:grid-cols-5">
         <StatTile
           label="Orders"
           value={stats?.ordersTotal?.toString() || '—'}
@@ -312,6 +463,22 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
           sublabel="settled correct"
           tone={
             stats?.hitRate ? (stats.hitRate >= 50 ? 'green' : 'red') : 'neutral'
+          }
+        />
+        <StatTile
+          label="Funds"
+          value={funds?.equity != null ? `$${funds.equity.toFixed(2)}` : '—'}
+          sublabel={
+            funds?.venueBalance != null
+              ? `venue $${funds.venueBalance.toFixed(2)}`
+              : 'no coin worker'
+          }
+          tone={
+            funds?.equity != null
+              ? funds.equity < 5
+                ? 'red'
+                : 'neutral'
+              : 'neutral'
           }
         />
         <StatTile

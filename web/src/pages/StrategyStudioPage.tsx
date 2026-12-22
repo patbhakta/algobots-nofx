@@ -45,6 +45,7 @@ import type {
 } from '../lib/api/data'
 // ALG-3472: buildDashboardPath, ROUTES unused after removing Autopilot redirect
 import { CoinflipStrategyCard } from '../components/strategy/CoinflipStrategyCard'
+import { PatBStrategyCard } from '../components/strategy/PatBStrategyCard'
 import { ArmGrid } from '../components/strategy/ArmGrid'
 
 const API_BASE = import.meta.env.VITE_API_BASE || ''
@@ -924,8 +925,7 @@ function StrategyStatusStrip({ strategies }: { strategies: { name: string; kind?
   )
 }
 
-type LabTemplateId = 'rsi-reversal' | 'sma-trend-cross' | 'rsi-momentum'
-type LabStep = 'template' | 'edit' | 'run'
+type LabStep = 'edit' | 'run'
 
 interface LabForm {
   name: string
@@ -957,9 +957,8 @@ const LANE_DATASET: Partial<Record<StudioCadence, string>> = {
 }
 const labCrossOps: StudioCrossOp[] = ['crosses_below', 'crosses_above']
 const labSteps: Array<{ id: LabStep; label: string }> = [
-  { id: 'template', label: '1 · Template' },
-  { id: 'edit', label: '2 · Edit' },
-  { id: 'run', label: '3 · Draft, compile, backtest' },
+  { id: 'edit', label: '1 · Edit' },
+  { id: 'run', label: '2 · Draft, compile, backtest' },
 ]
 const labRiskDefaults = {
   maxPositions: 1,
@@ -972,68 +971,20 @@ const labInputClass =
 const labPanelClass =
   'rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg-lighter p-4'
 
-const labTemplates: Array<{
-  id: LabTemplateId
-  title: string
-  summary: string
-  form: LabForm
-}> = [
-  {
-    id: 'rsi-reversal',
-    title: 'RSI reversal',
-    summary: 'Enter when RSI(14) crosses below 30, exit when it crosses above 60.',
-    form: {
-      ...labRiskDefaults,
-      name: 'RSI reversal',
-      symbol: 'VOO.NYSE',
-      cadence: '5m',
-      bars: 200,
-      indicator: 'rsi',
-      period: 14,
-      entryOp: 'crosses_below',
-      entryValue: 30,
-      exitOp: 'crosses_above',
-      exitValue: 60,
-    },
-  },
-  {
-    id: 'sma-trend-cross',
-    title: 'SMA trend cross',
-    summary:
-      'Enter when SMA(20) crosses above 500, exit when it crosses below. Set the level near the current price.',
-    form: {
-      ...labRiskDefaults,
-      name: 'SMA trend cross',
-      symbol: 'QQQ.NASDAQ',
-      cadence: '15m',
-      bars: 200,
-      indicator: 'sma',
-      period: 20,
-      entryOp: 'crosses_above',
-      entryValue: 500,
-      exitOp: 'crosses_below',
-      exitValue: 500,
-    },
-  },
-  {
-    id: 'rsi-momentum',
-    title: 'RSI momentum',
-    summary: 'Enter when RSI(14) crosses above 55, exit when it crosses below 45.',
-    form: {
-      ...labRiskDefaults,
-      name: 'RSI momentum',
-      symbol: 'QQQ.NASDAQ',
-      cadence: '5m',
-      bars: 200,
-      indicator: 'rsi',
-      period: 14,
-      entryOp: 'crosses_above',
-      entryValue: 55,
-      exitOp: 'crosses_below',
-      exitValue: 45,
-    },
-  },
-]
+// Product law: no pre-baked templates — the lab starts from a blank form.
+const labBlankForm: LabForm = {
+  ...labRiskDefaults,
+  name: '',
+  symbol: 'KXBTC15M.KALSHI',
+  cadence: '15m',
+  bars: 10080,
+  indicator: 'rsi',
+  period: 14,
+  entryOp: 'crosses_below',
+  entryValue: 30,
+  exitOp: 'crosses_above',
+  exitValue: 60,
+}
 
 function buildStudioDraft(form: LabForm): StudioDraftV1 {
   // Entry and exit share one indicator; the draft schema has no second indicator on the right side.
@@ -1250,8 +1201,8 @@ function LabResult({ result }: { result: StudioBacktestResult }) {
 }
 
 function NautilusBacktestLab() {
-  const [step, setStep] = useState<LabStep>('template')
-  const [form, setForm] = useState<LabForm>(labTemplates[0].form)
+  const [step, setStep] = useState<LabStep>('edit')
+  const [form, setForm] = useState<LabForm>(labBlankForm)
   const [draft, setDraft] = useState<StudioStrategyRow | null>(null)
   const [compiled, setCompiled] = useState<StudioCompileResult | null>(null)
   const [snapshots, setSnapshots] = useState<StudioSnapshot[]>([])
@@ -1366,35 +1317,6 @@ function NautilusBacktestLab() {
       {error ? (
         <div className="mb-4 rounded-lg border border-nofx-danger/30 bg-nofx-danger/10 px-3 py-2 text-sm text-nofx-danger">
           {error}
-        </div>
-      ) : null}
-
-      {step === 'template' ? (
-        <div className="grid gap-3 md:grid-cols-3">
-          {labTemplates.map((template) => (
-            <div
-              key={template.id}
-              className="flex flex-col rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg p-4"
-            >
-              <div className="text-sm font-semibold text-nofx-text">{template.title}</div>
-              <p className="mt-1 flex-1 text-xs text-nofx-text-muted">{template.summary}</p>
-              <div className="mt-3 font-mono text-[11px] text-nofx-text-muted">
-                {template.form.symbol} · {template.form.cadence} ·{' '}
-                {template.form.indicator.toUpperCase()}({template.form.period})
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  resetResults()
-                  setForm(template.form)
-                  setStep('edit')
-                }}
-                className="mt-3 rounded-lg bg-nofx-gold px-3 py-2 text-sm font-semibold text-nofx-bg"
-              >
-                Use template
-              </button>
-            </div>
-          ))}
         </div>
       ) : null}
 
@@ -2170,6 +2092,10 @@ export function StrategyStudioPage() {
             <StrategyStatusStrip strategies={strategies} />
             <ArmGrid token={token} />
             <CoinflipStrategyCard
+              token={token}
+              onError={(msg) => notify.error(msg)}
+            />
+            <PatBStrategyCard
               token={token}
               onError={(msg) => notify.error(msg)}
             />
