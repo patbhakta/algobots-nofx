@@ -164,17 +164,8 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
 
       // ALG-3481: real control surface = nofx strategies (activate = start).
       // /api/deployments is a separate gated pipeline (backtest evidence) — not this worker.
-      const activeRes = await fetch(`${API_BASE}/api/nofx/strategies/active`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      if (activeRes.ok) {
-        const active = await activeRes.json()
-        const isActiveCoinflip = (active?.name || '')
-          .toLowerCase()
-          .includes('coinflip')
-        setEnabled(isActiveCoinflip)
-        if (isActiveCoinflip) setStrategyId(active.id)
-      }
+      // Arms are independent (2fcab433): the coinflip's on/off truth is its OWN
+      // row (is_active + paused), never the globally-active strategy.
       const listRes = await fetch(`${API_BASE}/api/nofx/strategies`, {
         headers: { Authorization: `Bearer ${token}` },
       })
@@ -186,6 +177,7 @@ export function CoinflipStrategyCard({ token, onError }: Props) {
         if (coinflip) {
           setStrategyId(coinflip.id)
           setRow(coinflip)
+          setEnabled(!!coinflip.is_active && !coinflip.paused)
           const derived = paramsFromRow(coinflip)
           // Don't clobber in-progress edits on the 15s poll.
           const prev = savedRef.current
