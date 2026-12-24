@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import { httpClient } from '../../lib/httpClient'
 import { NofxSelect } from '../ui/select'
+import { coinSourceLabel, resolveAIConfig } from '../../lib/strategyConfig'
 
 // Extract the name part after the underscore
 function getShortName(fullName: string): string {
@@ -25,16 +26,10 @@ function getShortName(fullName: string): string {
   return parts.length > 1 ? parts[parts.length - 1] : fullName
 }
 
-function getStrategyAIConfig(strategy: Strategy) {
-  return (
-    strategy.config.ai_config ||
-    (strategy.config.coin_source && strategy.config.risk_control
-      ? {
-          coin_source: strategy.config.coin_source,
-          risk_control: strategy.config.risk_control,
-        }
-      : null)
-  )
+// Exported for regression tests: the API may return `ai_config: {}` with the
+// real values at the top level of config; resolveAIConfig falls back per key.
+export function getStrategyAIConfig(strategy: Strategy | null | undefined) {
+  return resolveAIConfig(strategy?.config)
 }
 
 // Exchange registration link configuration
@@ -381,8 +376,8 @@ export function TraderConfigModal({
                     {selectedStrategy.description ||
                       (language === 'zh' ? 'No description' : 'No description')}
                   </p>
-                  {selectedStrategy.config.strategy_type === 'grid_trading' &&
-                  selectedStrategy.config.grid_config ? (
+                  {selectedStrategy.config?.strategy_type === 'grid_trading' &&
+                  selectedStrategy.config?.grid_config ? (
                     <div className="grid grid-cols-2 gap-2 text-xs text-nofx-text-muted">
                       <div>
                         {language === 'zh' ? 'Symbol' : 'Symbol'}:{' '}
@@ -401,40 +396,7 @@ export function TraderConfigModal({
                         <div className="grid grid-cols-2 gap-2 text-xs text-nofx-text-muted">
                           <div>
                             {t('coinSource', language)}:{' '}
-                            {aiConfig.coin_source.source_type === 'static'
-                              ? language === 'zh'
-                                ? 'Fixed US stocks'
-                                : 'Fixed US stocks'
-                              : aiConfig.coin_source.source_type ===
-                                  'vergex_signal'
-                                ? language === 'zh'
-                                  ? 'Vergex signal board'
-                                  : 'Vergex signal board'
-                                : aiConfig.coin_source.source_type ===
-                                    'hyper_rank'
-                                  ? language === 'zh'
-                                    ? 'Claw402 board'
-                                    : 'Claw402 board'
-                                  : aiConfig.coin_source.source_type ===
-                                      'hyper_all'
-                                    ? language === 'zh'
-                                      ? 'Hyperliquid all markets'
-                                      : 'Hyperliquid all markets'
-                                    : aiConfig.coin_source.source_type ===
-                                        'hyper_main'
-                                      ? language === 'zh'
-                                        ? 'Hyperliquid main markets'
-                                        : 'Hyperliquid main markets'
-                                      : aiConfig.coin_source.source_type ===
-                                          'ai500'
-                                        ? 'AI500'
-                                        : aiConfig.coin_source.source_type ===
-                                            'oi_top'
-                                          ? 'OI Top'
-                                          : aiConfig.coin_source.source_type ===
-                                              'oi_low'
-                                            ? 'OI Low'
-                                            : '-'}
+                            {coinSourceLabel(aiConfig.coin_source?.source_type)}
                           </div>
                           <div>
                             {t('marginLimit', language)}:{' '}

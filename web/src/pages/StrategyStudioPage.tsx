@@ -22,6 +22,7 @@ import type {
   AIStrategyConfig,
   CoinSourceConfig,
   IndicatorConfig,
+  PromptSectionsConfig,
   RiskControlConfig,
   Strategy,
   StrategyConfig,
@@ -47,6 +48,12 @@ import type {
 import { CoinflipStrategyCard } from '../components/strategy/CoinflipStrategyCard'
 import { PatBStrategyCard } from '../components/strategy/PatBStrategyCard'
 import { ArmGrid } from '../components/strategy/ArmGrid'
+import {
+  buildPromptSectionsPayload,
+  compactPromptSections,
+  resolveAIConfig,
+  type PromptSectionKey,
+} from '../lib/strategyConfig'
 
 const API_BASE = import.meta.env.VITE_API_BASE || ''
 
@@ -87,6 +94,45 @@ const confidenceOptions = [65, 75, 82]
 
 const text = (language: string, zh: string, en: string) =>
   language === 'zh' ? zh : en
+
+// Editable system-prompt sections (docs/architecture/STRATEGY_MODULE.md §3.1).
+// Stored at ai_config.prompt_sections; an empty value means "engine default".
+const promptSectionFields: Array<{
+  key: PromptSectionKey
+  zh: string
+  en: string
+  placeholderZh: string
+  placeholderEn: string
+}> = [
+  {
+    key: 'role_definition',
+    zh: 'Role definition',
+    en: 'Role definition',
+    placeholderZh: 'Example: You are a disciplined US-equity perp trader...',
+    placeholderEn: 'Example: You are a disciplined US-equity perp trader...',
+  },
+  {
+    key: 'trading_frequency',
+    zh: 'Trading frequency',
+    en: 'Trading frequency',
+    placeholderZh: 'Example: Aim for at most 2-3 new positions per day...',
+    placeholderEn: 'Example: Aim for at most 2-3 new positions per day...',
+  },
+  {
+    key: 'entry_standards',
+    zh: 'Entry standards',
+    en: 'Entry standards',
+    placeholderZh: 'Example: Only enter when trend and board signal agree...',
+    placeholderEn: 'Example: Only enter when trend and board signal agree...',
+  },
+  {
+    key: 'decision_process',
+    zh: 'Decision process',
+    en: 'Decision process',
+    placeholderZh: 'Example: 1) Review open positions 2) Check candidates...',
+    placeholderEn: 'Example: 1) Review open positions 2) Check candidates...',
+  },
+]
 
 type Profile = 'careful' | 'balanced' | 'active'
 
@@ -161,20 +207,6 @@ const profileOptions: Array<{
       'Active mode: follow strong Claw402 direction changes quickly and keep positions until the board turns, becomes neutral, or drops the symbol.',
   },
 ]
-
-function getAIConfig(config: StrategyConfig): AIStrategyConfig | null {
-  if (config.ai_config) return config.ai_config
-  if (config.coin_source && config.indicators && config.risk_control) {
-    return {
-      coin_source: config.coin_source,
-      indicators: config.indicators,
-      risk_control: config.risk_control,
-      prompt_sections: config.prompt_sections,
-      custom_prompt: config.custom_prompt,
-    }
-  }
-  return null
-}
 
 function defaultCoinSource(
   source?: Partial<CoinSourceConfig>
@@ -267,7 +299,9 @@ function defaultRisk(risk?: Partial<RiskControlConfig>): RiskControlConfig {
 function simplifyConfig(
   config: StrategyConfig | null | undefined
 ): StrategyConfig {
-  const ai = config ? getAIConfig(config) : null
+  // resolveAIConfig treats `ai_config: {}` as absent and falls back to the
+  // top-level legacy fields per key (same fix as the Create Autopilot crash).
+  const ai = resolveAIConfig(config)
   return {
     strategy_type: 'ai_trading',
     language: config?.language || 'zh',
@@ -276,7 +310,7 @@ function simplifyConfig(
       indicators: defaultIndicators(ai?.indicators),
       risk_control: defaultRisk(ai?.risk_control),
       custom_prompt: ai?.custom_prompt || '',
-      prompt_sections: ai?.prompt_sections,
+      prompt_sections: compactPromptSections(ai?.prompt_sections),
     },
     grid_config: null,
     publish_config: config?.publish_config,
@@ -1827,6 +1861,14 @@ export function StrategyStudioPage() {
     })
   }
 
+  const patchPromptSection = (key: PromptSectionKey, value: string) => {
+    const next: PromptSectionsConfig = {
+      ...(aiConfig?.prompt_sections || {}),
+      [key]: value,
+    }
+    patchAI({ prompt_sections: compactPromptSections(next) })
+  }
+
   // ALG-3472: createStrategy disabled — calls upstream Autopilot backends we don't run
 
   const saveStrategy = async (
@@ -1840,6 +1882,16 @@ export function StrategyStudioPage() {
     try {
       const config = simplifyConfig(overrideConfig || editingConfig)
       config.language = language as 'zh' | 'en'
+      // Only filled sections are sent (never null); previously stored ones the
+      // user blanked go out as "" because the backend merges over the old config.
+      const promptSections = buildPromptSectionsPayload(
+        config.ai_config?.prompt_sections,
+        resolveAIConfig(selectedStrategy.config)?.prompt_sections
+      )
+      if (config.ai_config) {
+        if (promptSections) config.ai_config.prompt_sections = promptSections
+        else delete config.ai_config.prompt_sections
+      }
       const response = await fetch(
         `${API_BASE}/api/strategies/${selectedStrategy.id}`,
         {
@@ -2003,7 +2055,9 @@ export function StrategyStudioPage() {
             min_confidence: profile.confidence,
           }),
           custom_prompt: text(language, profile.promptZh, profile.promptEn),
-          prompt_sections: undefined,
+          // Keep the user's prompt sections; a trading-style preset only
+          // changes risk/kline knobs and the strategy note.
+          prompt_sections: currentAI.prompt_sections,
         },
       }
     })
@@ -2364,6 +2418,67 @@ export function StrategyStudioPage() {
                   />
                 </div>
               </details>
+
+              <section
+                aria-labelledby="prompt-sections-heading"
+                className="rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg-lighter p-4"
+              >
+                <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2
+                      id="prompt-sections-heading"
+                      className="text-sm font-semibold text-nofx-text"
+                    >
+                      {text(language, 'Prompt sections', 'Prompt sections')}
+                    </h2>
+                    <p className="mt-1 text-xs text-nofx-text-muted">
+                      {text(
+                        language,
+                        'Optional overrides for the editable system-prompt sections of the selected strategy. Leave a box empty to use the built-in default.',
+                        'Optional overrides for the editable system-prompt sections of the selected strategy. Leave a box empty to use the built-in default.'
+                      )}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => saveStrategy()}
+                    disabled={saving || !hasChanges}
+                    className="inline-flex items-center gap-2 rounded-lg bg-nofx-gold px-3 py-2 text-sm font-semibold text-nofx-bg disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {saving ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Save className="h-4 w-4" />
+                    )}
+                    {text(
+                      language,
+                      'Save prompt sections',
+                      'Save prompt sections'
+                    )}
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {promptSectionFields.map((field) => (
+                    <label key={field.key} className="space-y-1">
+                      <span className="text-xs text-nofx-text-muted">
+                        {text(language, field.zh, field.en)}
+                      </span>
+                      <textarea
+                        value={aiConfig.prompt_sections?.[field.key] || ''}
+                        onChange={(event) =>
+                          patchPromptSection(field.key, event.target.value)
+                        }
+                        placeholder={text(
+                          language,
+                          field.placeholderZh,
+                          field.placeholderEn
+                        )}
+                        className="h-28 w-full resize-y rounded-lg border border-[rgba(25,36,52,0.14)] bg-nofx-bg px-3 py-2 text-sm text-nofx-text outline-hidden placeholder:text-nofx-text-muted/50"
+                      />
+                    </label>
+                  ))}
+                </div>
+              </section>
             </div>
           ) : null}
         </main>

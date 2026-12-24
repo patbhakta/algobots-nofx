@@ -6,6 +6,7 @@ import {
   runLaunchPreflight,
 } from './preflight'
 import { resolveLaunchExchange, resolveLaunchModel } from './resolve'
+import { resolveAIConfig } from '../strategyConfig'
 import type { LaunchOutcome } from './types'
 
 export const AUTOPILOT_TRADER_NAME = 'AlgoBots Autopilot'
@@ -152,7 +153,8 @@ export async function ensureClaw402Strategy(): Promise<string> {
     strategies.find(
       (strategy) =>
         strategy.is_active &&
-        strategy.config?.ai_config?.coin_source?.source_type === 'vergex_signal'
+        resolveAIConfig(strategy.config)?.coin_source?.source_type ===
+          'vergex_signal'
     ) ||
     strategies.find((strategy) =>
       strategy.name.toLowerCase().includes('claw402')
