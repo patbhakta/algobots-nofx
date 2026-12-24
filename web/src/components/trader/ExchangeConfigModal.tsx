@@ -241,38 +241,23 @@ export function ExchangeConfigModal({
     ? selectedExchange?.exchange_type
     : selectedExchangeType
 
+  // Referral purge (ALG-3348 doctrine carried to this lineage): plain signup
+  // URLs only — we earn nothing on where you open an account, so no referral
+  // codes and no "bonus" badge.
   const exchangeRegistrationLinks: Record<
     string,
     { url: string; hasReferral?: boolean }
   > = {
-    binance: {
-      url: 'https://www.binance.com/join?ref=AlgoBotsENG',
-      hasReferral: true,
-    },
-    okx: { url: 'https://www.okx.com/join/1865360', hasReferral: true },
-    bybit: { url: 'https://partner.bybit.com/b/83856', hasReferral: true },
-    bitget: {
-      url: 'https://www.bitget.com/referral/register?from=referral&clacCode=c8a43172',
-      hasReferral: true,
-    },
-    gate: { url: 'https://www.gatenode.xyz/share/VQBGUAxY', hasReferral: true },
-    kucoin: {
-      url: 'https://www.kucoin.com/r/broker/CXEV7XKK',
-      hasReferral: true,
-    },
-    hyperliquid: {
-      url: 'https://app.hyperliquid.xyz/join/AITRADING',
-      hasReferral: true,
-    },
-    aster: {
-      url: 'https://www.asterdex.com/en/referral/fdfc0e',
-      hasReferral: true,
-    },
-    lighter: {
-      url: 'https://app.lighter.xyz/?referral=68151432',
-      hasReferral: true,
-    },
-    indodax: { url: 'https://indodax.com/ref/Saep23/1', hasReferral: true },
+    binance: { url: 'https://www.binance.com/en/register' },
+    okx: { url: 'https://www.okx.com' },
+    bybit: { url: 'https://www.bybit.com/register' },
+    bitget: { url: 'https://www.bitget.com/register' },
+    gate: { url: 'https://www.gate.com/signup' },
+    kucoin: { url: 'https://www.kucoin.com/ucenter/signup' },
+    hyperliquid: { url: 'https://app.hyperliquid.xyz' },
+    aster: { url: 'https://www.asterdex.com' },
+    lighter: { url: 'https://app.lighter.xyz' },
+    indodax: { url: 'https://indodax.com' },
   }
 
   // Initialize form when editing
@@ -687,18 +672,6 @@ export function ExchangeConfigModal({
                   >
                     {t('exchangeConfig.register', language)}
                   </span>
-                  {exchangeRegistrationLinks[currentExchangeType || '']
-                    ?.hasReferral && (
-                    <span
-                      className="text-xs px-1.5 py-0.5 rounded-sm"
-                      style={{
-                        background: 'rgba(46, 139, 87, 0.2)',
-                        color: '#2E8B57',
-                      }}
-                    >
-                      {t('exchangeConfig.bonus', language)}
-                    </span>
-                  )}
                 </a>
               </div>
 

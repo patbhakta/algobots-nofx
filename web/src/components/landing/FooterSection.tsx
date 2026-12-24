@@ -43,26 +43,9 @@ export default function FooterSection({ language }: FooterSectionProps) {
         href: 'https://github.com/patbhakta/algobots-nofx/pulls',
       },
     ],
-    supporters: [
-      { name: 'Binance', href: 'https://www.binance.com/join?ref=AlgoBotsENG' },
-      { name: 'Bybit', href: 'https://partner.bybit.com/b/83856' },
-      { name: 'OKX', href: 'https://www.okx.com/join/1865360' },
-      {
-        name: 'Bitget',
-        href: 'https://www.bitget.com/referral/register?from=referral&clacCode=c8a43172',
-      },
-      { name: 'Gate.io', href: 'https://www.gatenode.xyz/share/VQBGUAxY' },
-      { name: 'KuCoin', href: 'https://www.kucoin.com/r/broker/CXEV7XKK' },
-      {
-        name: 'Hyperliquid',
-        href: 'https://app.hyperliquid.xyz/join/AITRADING',
-      },
-      {
-        name: 'Aster DEX',
-        href: 'https://www.asterdex.com/en/referral/fdfc0e',
-      },
-      { name: 'Lighter', href: 'https://app.lighter.xyz/?referral=68151432' },
-    ],
+    // Referral purge (ALG-3348 doctrine carried to this lineage): the upstream
+    // exchange-referral "supporters" block is gone — we earn nothing on where
+    // someone opens an account, and referral badges don't belong here.
   }
 
   return (
@@ -155,29 +138,7 @@ export default function FooterSection({ language }: FooterSectionProps) {
             </ul>
           </div>
 
-          {/* Supporters */}
-          <div>
-            <h4
-              className="text-sm font-semibold mb-4"
-              style={{ color: '#1A1813' }}
-            >
-              {t('supporters', language)}
-            </h4>
-            <div className="flex flex-wrap gap-2">
-              {links.supporters.map((link) => (
-                <a
-                  key={link.name}
-                  href={link.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs border border-[rgba(25,36,52,0.14)] bg-nofx-bg-lighter rounded-sm px-3 py-1.5 transition-all hover:border-[#295be8] hover:text-[#295be8] hover:bg-[#295be8]/10"
-                  style={{ color: '#707e92' }}
-                >
-                  {link.name}
-                </a>
-              ))}
-            </div>
-          </div>
+          {/* Supporters removed — referral purge, see links above */}
         </div>
 
         {/* Bottom Section */}
