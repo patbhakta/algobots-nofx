@@ -1,12 +1,10 @@
 import { useState, useEffect } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import useSWR from 'swr'
 import { api } from '../../lib/api'
-import { ApiError } from '../../lib/httpClient'
 import { ROUTES } from '../../router/paths'
 import type {
   TraderInfo,
-  CreateTraderRequest,
   AIModel,
   Exchange,
   ExchangeAccountState,
@@ -14,51 +12,20 @@ import type {
 import { useLanguage } from '../../contexts/LanguageContext'
 import { t } from '../../i18n/translations'
 import { useAuth } from '../../contexts/AuthContext'
-import { TraderConfigModal } from './TraderConfigModal'
 import { ExchangeConfigModal } from './ExchangeConfigModal'
 import { ModelConfigModal } from './ModelConfigModal'
 import { ConfigStatusGrid } from './ConfigStatusGrid'
-import { TradersList } from './TradersList'
-import { AutopilotLaunchPanel } from './AutopilotLaunchPanel'
-import {
-  Bot,
-  Plus,
-  ArrowUpRight,
-  Cable,
-  RefreshCw,
-  Settings2,
-} from 'lucide-react'
+import { ArrowUpRight, Cable, RefreshCw, Settings2 } from 'lucide-react'
 import './ConfigPage.css'
 import { confirmToast } from '../../lib/notify'
 import { toast } from 'sonner'
 
-interface AITradersPageProps {
-  onTraderSelect?: (traderId: string) => void
-}
-
-export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
+export function AITradersPage() {
   const { language } = useLanguage()
   const { user, token } = useAuth()
   const navigate = useNavigate()
-  const [searchParams, setSearchParams] = useSearchParams()
   const [configsLoading, setConfigsLoading] = useState(true)
   const [configError, setConfigError] = useState('')
-  const [showLaunch, setShowLaunch] = useState(
-    searchParams.get('setup') === 'hyperliquid-funds'
-  )
-  const configView =
-    searchParams.get('view') === 'autopilot' ||
-    searchParams.get('setup') === 'hyperliquid-funds'
-      ? 'autopilot'
-      : 'connections'
-  const changeConfigView = (view: string) => {
-    const next = new URLSearchParams(searchParams)
-    if (view === 'autopilot') next.set('view', view)
-    else next.delete('view')
-    setSearchParams(next, { replace: true })
-  }
-  const [showCreateModal, setShowCreateModal] = useState(false)
-  const [showEditModal, setShowEditModal] = useState(false)
   const [showModelModal, setShowModelModal] = useState(false)
   const [showExchangeModal, setShowExchangeModal] = useState(false)
   const [editingModel, setEditingModel] = useState<string | null>(null)
@@ -67,7 +34,6 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
   const [initialExchangeType, setInitialExchangeType] = useState<string | null>(
     null
   )
-  const [editingTrader, setEditingTrader] = useState<any>(null)
   const [allModels, setAllModels] = useState<AIModel[]>([])
   const [allExchanges, setAllExchanges] = useState<Exchange[]>([])
   const [exchangeAccountStates, setExchangeAccountStates] = useState<
@@ -77,9 +43,6 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
     useState(false)
   const [accountStateError, setAccountStateError] = useState('')
   const [supportedModels, setSupportedModels] = useState<AIModel[]>([])
-  const [visibleTraderAddresses, setVisibleTraderAddresses] = useState<
-    Set<string>
-  >(new Set())
   const [visibleExchangeAddresses, setVisibleExchangeAddresses] = useState<
     Set<string>
   >(new Set())
@@ -133,19 +96,6 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
     }
   }
 
-  // Toggle wallet address visibility for a trader
-  const toggleTraderAddressVisibility = (traderId: string) => {
-    setVisibleTraderAddresses((prev) => {
-      const next = new Set(prev)
-      if (next.has(traderId)) {
-        next.delete(traderId)
-      } else {
-        next.add(traderId)
-      }
-      return next
-    })
-  }
-
   // Toggle wallet address visibility for an exchange
   const toggleExchangeAddressVisibility = (exchangeId: string) => {
     setVisibleExchangeAddresses((prev) => {
@@ -170,13 +120,13 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
     }
   }
 
-  const {
-    data: traders,
-    mutate: mutateTraders,
-    isLoading: isTradersLoading,
-  } = useSWR<TraderInfo[]>(user && token ? 'traders' : null, api.getTraders, {
-    refreshInterval: 5000,
-  })
+  const { data: traders, mutate: mutateTraders } = useSWR<TraderInfo[]>(
+    user && token ? 'traders' : null,
+    api.getTraders,
+    {
+      refreshInterval: 5000,
+    }
+  )
 
   useEffect(() => {
     void loadConfigs().catch(() => {})
@@ -209,24 +159,6 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
       )
     }) || []
 
-  const enabledModels = allModels?.filter((m) => m.enabled) || []
-  const enabledExchanges =
-    allExchanges?.filter((e) => {
-      if (!e.enabled) return false
-      if (e.id === 'aster') {
-        return (
-          e.asterUser &&
-          e.asterUser.trim() !== '' &&
-          e.asterSigner &&
-          e.asterSigner.trim() !== ''
-        )
-      }
-      if (e.id === 'hyperliquid') {
-        return e.hyperliquidWalletAddr && e.hyperliquidWalletAddr.trim() !== ''
-      }
-      return true
-    }) || []
-
   const getModelUsageInfo = (modelId: string) => {
     const usingTraders = traders?.filter((tr) => tr.ai_model === modelId) || []
     const runningCount = usingTraders.filter((tr) => tr.is_running).length
@@ -256,142 +188,6 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
 
   const getTradersUsingExchange = (exchangeId: string) => {
     return traders?.filter((tr) => tr.exchange_id === exchangeId) || []
-  }
-
-  const handleCreateTrader = async (data: CreateTraderRequest) => {
-    try {
-      const model = allModels?.find((m) => m.id === data.ai_model_id)
-      const exchange = allExchanges?.find((e) => e.id === data.exchange_id)
-
-      if (!model?.enabled) {
-        toast.error(t('modelNotConfigured', language))
-        return
-      }
-
-      if (!exchange?.enabled) {
-        toast.error(t('exchangeNotConfigured', language))
-        return
-      }
-
-      await api.createTrader(data)
-      toast.success(t('aiTradersToast.created', language))
-      setShowCreateModal(false)
-      await mutateTraders()
-    } catch (error) {
-      console.error('Failed to create trader:', error)
-      toast.error(t('createTraderFailed', language))
-    }
-  }
-
-  const handleEditTrader = async (traderId: string) => {
-    try {
-      const traderConfig = await api.getTraderConfig(traderId)
-      setEditingTrader(traderConfig)
-      setShowEditModal(true)
-    } catch (error) {
-      console.error('Failed to fetch trader config:', error)
-      toast.error(t('getTraderConfigFailed', language))
-    }
-  }
-
-  const handleSaveEditTrader = async (data: CreateTraderRequest) => {
-    if (!editingTrader) return
-
-    try {
-      const model = enabledModels?.find((m) => m.id === data.ai_model_id)
-      const exchange = enabledExchanges?.find((e) => e.id === data.exchange_id)
-
-      if (!model) {
-        toast.error(t('modelConfigNotExist', language))
-        return
-      }
-
-      if (!exchange) {
-        toast.error(t('exchangeConfigNotExist', language))
-        return
-      }
-
-      const request = {
-        name: data.name,
-        ai_model_id: data.ai_model_id,
-        exchange_id: data.exchange_id,
-        strategy_id: data.strategy_id,
-        scan_interval_minutes: data.scan_interval_minutes,
-        is_cross_margin: data.is_cross_margin,
-        show_in_competition: data.show_in_competition,
-      }
-
-      await api.updateTrader(editingTrader.trader_id, request)
-      toast.success(t('aiTradersToast.saved', language))
-      setShowEditModal(false)
-      setEditingTrader(null)
-      await mutateTraders()
-    } catch (error) {
-      console.error('Failed to update trader:', error)
-      toast.error(t('updateTraderFailed', language))
-    }
-  }
-
-  const handleDeleteTrader = async (traderId: string) => {
-    {
-      const ok = await confirmToast(t('confirmDeleteTrader', language))
-      if (!ok) return
-    }
-
-    try {
-      await api.deleteTrader(traderId)
-      toast.success(t('aiTradersToast.deleted', language))
-
-      await mutateTraders()
-    } catch (error) {
-      console.error('Failed to delete trader:', error)
-      toast.error(t('deleteTraderFailed', language))
-    }
-  }
-
-  const handleToggleTrader = async (traderId: string, running: boolean) => {
-    try {
-      if (running) {
-        await api.stopTrader(traderId)
-        toast.success(t('aiTradersToast.stopped', language))
-      } else {
-        await api.startTrader(traderId)
-        toast.success(t('aiTradersToast.started', language))
-      }
-
-      await mutateTraders()
-    } catch (error) {
-      // Launch preflight rejections carry an actionable reason (e.g. "AI fee
-      // wallet is empty") — show it instead of a generic failure toast.
-      if (
-        error instanceof ApiError &&
-        error.errorKey === 'trader.start.preflight_failed'
-      ) {
-        toast.error(error.message)
-        return
-      }
-      toast.error(t('operationFailed', language))
-    }
-  }
-
-  const handleToggleCompetition = async (
-    traderId: string,
-    currentShowInCompetition: boolean
-  ) => {
-    try {
-      const newValue = !currentShowInCompetition
-      await api.toggleCompetition(traderId, newValue)
-      toast.success(
-        newValue
-          ? t('aiTradersToast.showInCompetition', language)
-          : t('aiTradersToast.hideInCompetition', language)
-      )
-
-      await mutateTraders()
-    } catch (error) {
-      console.error('Failed to toggle competition visibility:', error)
-      toast.error(t('operationFailed', language))
-    }
   }
 
   const handleModelClick = (modelId: string) => {
@@ -692,90 +488,9 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
     setShowExchangeModal(true)
   }
 
-  const handleOpenClaw402Config = () => {
-    const configuredClaw402 = allModels?.find(
-      (model) => model.provider === 'claw402'
-    )
-    const supportedClaw402 = supportedModels?.find(
-      (model) => model.provider === 'claw402'
-    )
-    const modelId = configuredClaw402?.id || supportedClaw402?.id || 'claw402'
-
-    setEditingModel(configuredClaw402?.id || null)
-    setInitialModelId(modelId)
-    setShowModelModal(true)
-  }
-
-  const handleOpenHyperliquidConfig = () => {
-    const existingHyperliquid = allExchanges?.find(
-      (exchange) =>
-        exchange.exchange_type === 'hyperliquid' ||
-        exchange.id === 'hyperliquid'
-    )
-
-    setEditingExchange(existingHyperliquid?.id || null)
-    setInitialExchangeType(existingHyperliquid ? null : 'hyperliquid')
-    setShowExchangeModal(true)
-  }
-
-  useEffect(() => {
-    if (!user || !token) return
-
-    const setupTarget = searchParams.get('setup')
-    if (!setupTarget) return
-
-    if (setupTarget === 'claw402') {
-      // The welcome page shows the deposit QR, auto-creates the wallet if
-      // needed, and polls the balance — friendlier than the key-config modal.
-      navigate(ROUTES.welcome)
-    } else if (setupTarget === 'hyperliquid') {
-      handleOpenHyperliquidConfig()
-    } else if (setupTarget === 'hyperliquid-funds') {
-      setShowLaunch(true)
-      // Funding shortfall: bring the guided launch panel (with the trading
-      // balance step and live preflight polling) into view.
-      document
-        .getElementById('autopilot-launch-panel')
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      toast.info(
-        'Deposit USDC to your Hyperliquid account, the balance check updates automatically.'
-      )
-    } else {
-      return
-    }
-
-    const nextParams = new URLSearchParams(searchParams)
-    if (setupTarget === 'hyperliquid-funds') nextParams.set('view', 'autopilot')
-    nextParams.delete('setup')
-    setSearchParams(nextParams, { replace: true })
-  }, [
-    allExchanges,
-    allModels,
-    searchParams,
-    setSearchParams,
-    supportedModels,
-    token,
-    user,
-  ])
-
-  const refreshLaunchState = async () => {
+  const refreshConfigs = async () => {
     await Promise.all([loadConfigs(), mutateTraders()])
   }
-
-  const hasRunningTrader = (traders || []).some((trader) => trader.is_running)
-  const launchPanel = (
-    <AutopilotLaunchPanel
-      models={allModels}
-      exchanges={allExchanges}
-      exchangeAccountStates={exchangeAccountStates}
-      traders={traders || []}
-      isLoggedIn={Boolean(user && token)}
-      language={language}
-      onRefresh={refreshLaunchState}
-      onOpenClaw402Config={handleOpenClaw402Config}
-      onOpenHyperliquidConfig={handleOpenHyperliquidConfig}
-    />
-  )
 
   return (
     <div className="config-page">
@@ -795,24 +510,11 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
       <div className="config-layout">
         <aside className="config-sidebar">
           <span className="config-nav-label">SETUP</span>
-          <button
-            aria-current={configView === 'connections' ? 'page' : undefined}
-            onClick={() => changeConfigView('connections')}
-          >
+          <button aria-current="page">
             <Cable size={17} />
             <span>
               Connections<small>AI & trading accounts</small>
             </span>
-          </button>
-          <button
-            aria-current={configView === 'autopilot' ? 'page' : undefined}
-            onClick={() => changeConfigView('autopilot')}
-          >
-            <Bot size={17} />
-            <span>
-              Autopilot<small>Optional automated trading</small>
-            </span>
-            <b>{traders?.length || 0}</b>
           </button>
           <span className="config-nav-label">PREFERENCES</span>
           <button onClick={() => navigate(ROUTES.settings)}>
@@ -823,31 +525,20 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
           </button>
           <div className="config-sidebar-note">
             <strong>You’re in control.</strong>
-            <p>
-              AI requires approval for each trade. Autopilot runs only
-              when you start it.
-            </p>
+            <p>AI requires approval for each trade.</p>
           </div>
         </aside>
         <div className="config-main">
           <div className="config-content-heading">
             <div>
-              <h2>
-                {configView === 'connections'
-                  ? 'Your connections'
-                  : 'Autopilot'}
-              </h2>
-              <p>
-                {configView === 'connections'
-                  ? 'Manage the services you use across AlgoBots.'
-                  : 'Configure and manage your automated traders.'}
-              </p>
+              <h2>Your connections</h2>
+              <p>Manage the services you use across AlgoBots.</p>
             </div>
             <button
               className="config-refresh"
               disabled={configsLoading}
               onClick={() => {
-                void refreshLaunchState().catch(() => {})
+                void refreshConfigs().catch(() => {})
               }}
             >
               <RefreshCw size={14} />{' '}
@@ -859,146 +550,47 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
               {configError}
             </p>
           )}
-          {configView === 'connections' && (
-            <>
-              {/* Configuration Status Grid */}
-              {!configError && (
-                <ConfigStatusGrid
-                  configuredModels={configuredModels}
-                  loading={configsLoading}
-                  onAddModel={handleAddModel}
-                  onAddExchange={handleAddExchange}
-                  configuredExchanges={configuredExchanges}
-                  exchangeAccountStates={exchangeAccountStates}
-                  accountStateError={accountStateError}
-                  onCheckAccounts={() => void refreshAccountStates()}
-                  isExchangeAccountStatesLoading={
-                    isExchangeAccountStatesLoading
-                  }
-                  visibleExchangeAddresses={visibleExchangeAddresses}
-                  copiedId={copiedId}
-                  language={language}
-                  getModelUsageInfo={getModelUsageInfo}
-                  getExchangeUsageInfo={getExchangeUsageInfo}
-                  onModelClick={handleModelClick}
-                  onExchangeClick={handleExchangeClick}
-                  onToggleExchangeAddress={toggleExchangeAddressVisibility}
-                  onCopyAddress={handleCopyAddress}
-                />
-              )}
+          {/* Configuration Status Grid */}
+          {!configError && (
+            <ConfigStatusGrid
+              configuredModels={configuredModels}
+              loading={configsLoading}
+              onAddModel={handleAddModel}
+              onAddExchange={handleAddExchange}
+              configuredExchanges={configuredExchanges}
+              exchangeAccountStates={exchangeAccountStates}
+              accountStateError={accountStateError}
+              onCheckAccounts={() => void refreshAccountStates()}
+              isExchangeAccountStatesLoading={isExchangeAccountStatesLoading}
+              visibleExchangeAddresses={visibleExchangeAddresses}
+              copiedId={copiedId}
+              language={language}
+              getModelUsageInfo={getModelUsageInfo}
+              getExchangeUsageInfo={getExchangeUsageInfo}
+              onModelClick={handleModelClick}
+              onExchangeClick={handleExchangeClick}
+              onToggleExchangeAddress={toggleExchangeAddressVisibility}
+              onCopyAddress={handleCopyAddress}
+            />
+          )}
 
-              <section className="config-next">
-                <span className="config-eyebrow">WHAT’S NEXT?</span>
-                <h3>From connections to your first trade.</h3>
-                <div>
-                  <button onClick={() => navigate(ROUTES.planning)}>
-                    <span>
-                      <strong>Explore with the AI</strong>
-                      <small>
-                        Build plans with AI. Review and approve each trade
-                        yourself.
-                      </small>
-                    </span>
-                    <ArrowUpRight size={18} />
-                  </button>
-                  <button onClick={() => changeConfigView('autopilot')}>
-                    <span>
-                      <strong>Set up Autopilot</strong>
-                      <small>
-                        Choose a strategy and explicitly start an automated
-                        trader.
-                      </small>
-                    </span>
-                    <ArrowUpRight size={18} />
-                  </button>
-                </div>
-              </section>
-            </>
-          )}
-          {configView === 'autopilot' && (
-            <>
-              <div className="config-autopilot-actions">
-                <div>
-                  <strong>
-                    {isTradersLoading
-                      ? 'Checking Autopilot status…'
-                      : hasRunningTrader
-                        ? 'Autopilot is running'
-                        : 'No Autopilot is running'}
-                  </strong>
-                  <p>
-                    {configsLoading
-                      ? 'Checking saved connections…'
-                      : `${configuredModels.length} AI connection${configuredModels.length === 1 ? '' : 's'} · ${configuredExchanges.length} trading account${configuredExchanges.length === 1 ? '' : 's'}`}
-                  </p>
-                </div>
-                <button onClick={() => setShowLaunch((v) => !v)}>
-                  {showLaunch ? 'Hide guided setup' : 'Guided setup'}
-                </button>
-                <button
-                  className="config-primary"
-                  onClick={() => setShowCreateModal(true)}
-                  disabled={
-                    configsLoading ||
-                    !configuredModels.length ||
-                    !configuredExchanges.length
-                  }
-                >
-                  <Plus size={14} /> Create Autopilot
-                </button>
-              </div>
-              {showLaunch && launchPanel}
-              {/* Traders List */}
-              <TradersList
-                traders={traders}
-                isLoading={isTradersLoading}
-                allExchanges={allExchanges}
-                configuredModelsCount={configuredModels.length}
-                configuredExchangesCount={configuredExchanges.length}
-                visibleTraderAddresses={visibleTraderAddresses}
-                copiedId={copiedId}
-                language={language}
-                onTraderSelect={onTraderSelect}
-                onNavigate={(path) => navigate(path)}
-                onEditTrader={handleEditTrader}
-                onToggleTrader={handleToggleTrader}
-                onToggleCompetition={handleToggleCompetition}
-                onDeleteTrader={handleDeleteTrader}
-                onToggleTraderAddress={toggleTraderAddressVisibility}
-                onCopyAddress={handleCopyAddress}
-              />
-            </>
-          )}
+          <section className="config-next">
+            <span className="config-eyebrow">WHAT’S NEXT?</span>
+            <h3>From connections to your first trade.</h3>
+            <div>
+              <button onClick={() => navigate(ROUTES.planning)}>
+                <span>
+                  <strong>Explore with the AI</strong>
+                  <small>
+                    Build plans with AI. Review and approve each trade yourself.
+                  </small>
+                </span>
+                <ArrowUpRight size={18} />
+              </button>
+            </div>
+          </section>
         </div>
       </div>
-      {/* Create Trader Modal */}
-      {showCreateModal && (
-        <TraderConfigModal
-          isOpen={showCreateModal}
-          isEditMode={false}
-          availableModels={enabledModels}
-          availableExchanges={enabledExchanges}
-          onSave={handleCreateTrader}
-          onClose={() => setShowCreateModal(false)}
-        />
-      )}
-
-      {/* Edit Trader Modal */}
-      {showEditModal && editingTrader && (
-        <TraderConfigModal
-          isOpen={showEditModal}
-          isEditMode={true}
-          traderData={editingTrader}
-          availableModels={enabledModels}
-          availableExchanges={enabledExchanges}
-          onSave={handleSaveEditTrader}
-          onClose={() => {
-            setShowEditModal(false)
-            setEditingTrader(null)
-          }}
-        />
-      )}
-
       {/* Model Configuration Modal */}
       {showModelModal && (
         <ModelConfigModal

@@ -26,7 +26,7 @@ import type {
   Strategy,
   StrategyConfig,
 } from '../types'
-// ALG-3472: launchAutopilot disabled — calls upstream backends we don't run
+// ALG-3472: Autopilot launch flow removed — it called upstream backends we don't run
 import type {
   MarketSymbol,
   VergexHeatmapBin,

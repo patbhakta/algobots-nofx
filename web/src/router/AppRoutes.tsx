@@ -18,7 +18,6 @@ import { ResetPasswordPage } from '../components/auth/ResetPasswordPage'
 import { SetupPage } from '../components/modals/SetupPage'
 import { CompetitionPage } from '../components/trader/CompetitionPage'
 import { AITradersPage } from '../components/trader/AITradersPage'
-import { TraderLaunchGuestPage } from '../components/trader/TraderLaunchGuestPage'
 import { FAQPage } from '../pages/FAQPage'
 import { BeginnerOnboardingPage } from '../pages/BeginnerOnboardingPage'
 import { DataPage } from '../pages/DataPage'
@@ -200,31 +199,13 @@ function TradersRoute({
 }: {
   showBeginnerOnboarding?: boolean
 }) {
-  const navigate = useNavigate()
-  const { user, token } = useAuth()
-  const { data: traders } = useSWR<TraderInfo[]>(
-    user && token ? 'traders-route' : null,
-    api.getTraders,
-    {
-      refreshInterval: 5000,
-      shouldRetryOnError: false,
-    }
-  )
-
   return (
     <AppChrome
       currentPage="traders"
       animateContent
       extraContent={showBeginnerOnboarding ? <BeginnerOnboardingPage /> : null}
     >
-      <AITradersPage
-        onTraderSelect={(traderId) => {
-          const trader = traders?.find((item) => item.trader_id === traderId)
-          navigate(
-            buildDashboardPath(trader ? getTraderSlug(trader) : undefined)
-          )
-        }}
-      />
+      <AITradersPage />
     </AppChrome>
   )
 }
@@ -515,13 +496,7 @@ export function AppRoutes() {
             isAuthenticated ? (
               <TradersRoute />
             ) : (
-              <AppChrome
-                currentPage="traders"
-                showFooter={false}
-                animateContent
-              >
-                <TraderLaunchGuestPage />
-              </AppChrome>
+              <Navigate to={ROUTES.login} replace />
             )
           }
         />
