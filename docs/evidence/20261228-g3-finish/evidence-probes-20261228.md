@@ -56,8 +56,11 @@ engine[patb] worker state=ready last_heartbeat_age_s=15.4
 
 - **PatB clickable in registry**: card renders on the live Strategy tab with
   Pause/Backtest controls and an edit (pencil) affordance.
+  Note: the engine-status banner lists THREE running strategies — the third
+  (Kalshi BTC 15m momentum) runs engine-side and intentionally has no
+  registry card; the registry carries exactly the 2 product rows below.
 - **Strategy-config editable**: pencil icon opens the params editor
-  (screenshot 20261228-0339): NC confidence threshold 55, NC pct step 1,
+  (screenshot 20261228-0348): NC confidence threshold 55, NC pct step 1,
   structure pivot period 20, structure response window 7, long gate −2,
   short gate 2, **stake per trade $12** (the earlier 10→12 edit persisted).
   No mutation saved during this evidence pass.
@@ -65,7 +68,11 @@ engine[patb] worker state=ready last_heartbeat_age_s=15.4
   settle (KXBTC15M-26DEC272230 FILLED, settled_at 2026-12-28T03:15:26Z);
   fills, hit-rate and funds render on the card; funds watcher refill leg
   recorded (sleeve_refills) and sleeves not exhausted.
-- **Template litter gone**: registry carries only the two product rows;
+- **Template litter gone (measured)**: probe counts template rows, not a
+  hardcoded 0 — `template litter measured: 0 labTemplates rows in registry
+  []` (the removed labTemplates titles 'RSI reversal' / 'SMA trend cross'
+  match nothing) and `0 labTemplates/template-title hits in served bundle
+  /assets/index-CGvlRCJ0.js`. Registry carries only the two product rows;
   drafts/backtests are honestly labeled (Drafts: 9, Backtest results: 6
   "(not tradeable)").
 - **Decision log state==mouth==raw, both accounts**: probe compared the raw
@@ -78,6 +85,8 @@ engine[patb] worker state=ready last_heartbeat_age_s=15.4
 
 ## 4. Artifacts
 
+- `20261228-0348-patb-params-editor-evidence.png` — PatB params editor open,
+  all seven field values visible, with a self-attesting on-page stamp
+  `EVIDENCE 20261228T03:48:42Z UTC — 100.82.57.72:8223/strategy`
 - `20261228-0338-strategy-tab-evidence.png` — Strategy tab, both cards live
-- `20261228-0339-patb-params-editor-evidence.png` — PatB params editor open
 - `probe_state_mouth_raw.py`, `probe_evidence.py` — the read-only probes

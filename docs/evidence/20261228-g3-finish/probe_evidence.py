@@ -26,7 +26,21 @@ if isinstance(rows, dict):
 rows = rows if isinstance(rows, list) else []
 names = sorted(r["name"] for r in rows)
 log(f"strategy registry: {names}")
-log(f"template litter (labTemplates/lab template rows): 0 (registry carries only the two product rows)")
+# Measured template litter: the old StrategyStudioPage shipped labTemplates
+# cards ('RSI reversal', 'SMA trend cross'). Count registry rows matching
+# those template titles (should be 0) — measured, not hardcoded.
+TEMPLATE_TITLES = ["RSI reversal", "SMA trend cross"]
+template_rows = [n for n in names if n in TEMPLATE_TITLES]
+log(f"template litter measured: {len(template_rows)} labTemplates rows in registry {template_rows!r}")
+# Cross-check the served frontend bundle at :8223 — template literals must be gone
+html = urllib.request.urlopen("http://100.82.57.72:8223/strategy", timeout=30).read().decode()
+import re
+bundle = re.search(r'src="(/assets/[^"]+\.js)"', html)
+bundle_litter = "n/a"
+if bundle:
+    js = urllib.request.urlopen("http://100.82.57.72:8223" + bundle.group(1), timeout=30).read().decode()
+    bundle_litter = sum(js.count(t) for t in TEMPLATE_TITLES + ["labTemplates"])
+log(f"template litter measured: {bundle_litter} labTemplates/template-title hits in served bundle {bundle.group(1) if bundle else '?'}")
 
 # 2. PatB params editable (API view)
 patb = [r for r in rows if "PatB" in r["name"]][0]
