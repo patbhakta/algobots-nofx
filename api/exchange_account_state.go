@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -20,7 +21,6 @@ import (
 	"nofx/trader/indodax"
 	"nofx/trader/kucoin"
 	"nofx/trader/lighter"
-	"nofx/trader/nautilus"
 	"nofx/trader/okx"
 
 	"github.com/gin-gonic/gin"
@@ -185,24 +185,6 @@ func probeExchangeAccountState(exchangeCfg *store.Exchange, userID string) Excha
 		logger.Infof("⚠️ Failed to probe exchange account %s (%s): %v", exchangeCfg.ID, exchangeCfg.ExchangeType, err)
 		return state
 	}
-	if exchangeCfg.ExchangeType == "nautilus" {
-		total, totalOK := balanceInfo["total_equity"].(string)
-		_, availableOK := balanceInfo["available_balance"].(string)
-		asset, _ := balanceInfo["asset"].(string)
-		if !totalOK || !availableOK {
-			state.Status = exchangeAccountStatusUnavailable
-			state.ErrorCode = "BALANCE_NOT_FOUND"
-			state.ErrorMessage = "Gateway returned no decimal-string balance fields"
-			return state
-		}
-		state.Status = exchangeAccountStatusOK
-		state.Asset = asset
-		state.DisplayBalance = total
-		if asset != "" {
-			state.DisplayBalance += " " + asset
-		}
-		return state
-	}
 
 	totalEquity, totalFound := extractFirstNumeric(balanceInfo,
 		"total_equity", "totalEquity", "totalWalletBalance", "wallet_balance", "totalEq", "balance")
@@ -244,13 +226,13 @@ func probeExchangeAccountState(exchangeCfg *store.Exchange, userID string) Excha
 func buildExchangeProbeTrader(exchangeCfg *store.Exchange, userID string) (trader.Trader, error) {
 	switch exchangeCfg.ExchangeType {
 	case "binance":
-		return binance.NewFuturesTrader(string(exchangeCfg.APIKey), string(exchangeCfg.SecretKey), userID), nil
+		return binance.NewAccountTrader(context.Background(), string(exchangeCfg.APIKey), string(exchangeCfg.SecretKey), userID)
 	case "bybit":
 		return bybit.NewBybitTrader(string(exchangeCfg.APIKey), string(exchangeCfg.SecretKey)), nil
 	case "okx":
-		return okx.NewOKXTrader(string(exchangeCfg.APIKey), string(exchangeCfg.SecretKey), string(exchangeCfg.Passphrase)), nil
+		return okx.NewAccountTrader(string(exchangeCfg.APIKey), string(exchangeCfg.SecretKey), string(exchangeCfg.Passphrase)), nil
 	case "bitget":
-		return bitget.NewBitgetTrader(string(exchangeCfg.APIKey), string(exchangeCfg.SecretKey), string(exchangeCfg.Passphrase)), nil
+		return bitget.NewAccountTrader(string(exchangeCfg.APIKey), string(exchangeCfg.SecretKey), string(exchangeCfg.Passphrase)), nil
 	case "gate":
 		return gate.NewGateTrader(string(exchangeCfg.APIKey), string(exchangeCfg.SecretKey)), nil
 	case "kucoin":
@@ -277,8 +259,6 @@ func buildExchangeProbeTrader(exchangeCfg *store.Exchange, userID string) (trade
 			exchangeCfg.LighterAPIKeyIndex,
 			false,
 		)
-	case "nautilus":
-		return nautilus.NewTrader(string(exchangeCfg.APIKey), string(exchangeCfg.SecretKey), string(exchangeCfg.Passphrase)), nil
 	default:
 		return nil, fmt.Errorf("unsupported exchange type: %s", exchangeCfg.ExchangeType)
 	}

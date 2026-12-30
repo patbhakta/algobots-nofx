@@ -9,17 +9,18 @@ import type {
 } from '../../lib/api/data'
 import { winrateQualityWarnings } from '../../lib/vergexWinrateQuality'
 import { demoSeedPrice } from '../../lib/demo/demoUniverse'
+import { formatRequestError, isPaymentOutcomeUnknown } from '../../lib/requestErrors'
 
 /**
- * WinrateMatrix renders the vergex holder win-rate matrix — live
+ * WinrateMatrix renders the vergex (claw402) holder win-rate matrix — live
  * positions bucketed by entry-cost slot × historical win-rate bin, long and
  * short side by side. Rows are absolute entry-cost price bands (near-price
  * banding: 1% steps around the mark, wider further out); columns are win-rate
  * deciles. A dashed line marks the current price (cost = 100%). Clicking a
- * cell drills into the addresses behind it (cross-market data request, fetched
+ * cell drills into the addresses behind it (paid claw402 call, fetched
  * strictly on demand) with pagination.
  *
- * Live adapter data. Polled at 5 min to spare the data adapter.
+ * Real paid data only. Polled at 5 min to spare the claw402 wallet.
  */
 
 // Display grouping — mirrors the upstream panel exactly:
@@ -413,23 +414,22 @@ function WinrateMatrixSession({
         </div>
       )}
       {error && (
-        <div role="alert" className="tm-sc" style={{ padding: '6px 0' }}>
-          Matrix refresh failed: {String((error as Error)?.message || error)}.{' '}
+        <div role="alert" className="tm-error" style={{ padding: '6px 0' }}>
+          Matrix refresh failed: {formatRequestError(error)}{' '}
           {hasView ? 'Showing the previous snapshot, not live data. ' : ''}
           <button
             type="button"
-            disabled={live.isValidating}
+            disabled={live.isValidating || isPaymentOutcomeUnknown(error)}
             onClick={() => void live.mutate().catch(() => {})}
           >
-            Retry matrix query ($0.002)
+            {isPaymentOutcomeUnknown(error) ? 'Check original payment before retrying' : 'Retry matrix query ($0.002)'}
           </button>
         </div>
       )}
 
       {error && !hasView ? (
         <div className="tm-sc" style={{ padding: '14px 0' }}>
-          No win-rate matrix for {dispSymbol} (
-          {String((error as Error)?.message || error)}).
+          No win-rate matrix available for {dispSymbol}.
         </div>
       ) : !hasView ? (
         <div className="tm-sc" style={{ padding: '14px 0' }}>
@@ -577,15 +577,16 @@ function WinrateMatrixSession({
             </button>
           </div>
           {drill.error ? (
-            <div role="alert" className="tm-sc" style={{ padding: '8px 0' }}>
-              Drilldown failed: {drill.error} No automatic retry or snapshot
+            <div role="alert" className="tm-error" style={{ padding: '8px 0' }}>
+              Drilldown failed: {formatRequestError(drill.error)} No automatic retry or snapshot
               switch was made. If the snapshot has expired, select a cell in the
               latest matrix to start over.
               <button
                 type="button"
+                disabled={isPaymentOutcomeUnknown(drill.error)}
                 onClick={() => void loadPage(sel, drillOffset)}
               >
-                Retry this page ($0.002)
+                {isPaymentOutcomeUnknown(drill.error) ? 'Check original payment before retrying' : 'Retry this page ($0.002)'}
               </button>
             </div>
           ) : drill.items.length === 0 && !drill.loading ? (
@@ -779,17 +780,17 @@ function MatrixRow({
             style={{
               border: active(i)
                 ? '1.5px solid var(--tm-ink)'
-                : '1px solid rgba(26,24,19,0.08)',
+                : '1px solid rgba(25,36,52,0.08)',
               borderTop: row.boundary
                 ? '1.5px dashed var(--tm-red)'
-                : '1px solid rgba(26,24,19,0.08)',
+                : '1px solid rgba(25,36,52,0.08)',
               background:
                 cell.notional > 0
                   ? side === 'long'
                     ? `rgba(46,139,87,${alpha.toFixed(2)})`
                     : `rgba(214,67,58,${alpha.toFixed(2)})`
                   : 'transparent',
-              color: alpha > 0.45 ? '#f7f4ec' : 'var(--tm-ink-2)',
+              color: alpha > 0.45 ? '#ffffff' : 'var(--tm-ink-2)',
               cursor: cell.notional > 0 ? 'pointer' : 'default',
               minHeight: 30,
               padding: '2px 1px',

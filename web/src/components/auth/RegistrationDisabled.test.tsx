@@ -46,11 +46,11 @@ describe('RegistrationDisabled Component', () => {
       expect(container).toBeTruthy()
     })
 
-    it('should display the AlgoBots logo', () => {
+    it('should display the NoFx logo', () => {
       renderComponent()
-      const logo = screen.getByAltText('AlgoBots Logo')
+      const logo = screen.getByAltText('NoFx Logo')
       expect(logo).toBeTruthy()
-      expect(logo.getAttribute('src')).toBe('/icons/algobots.svg')
+      expect(logo.getAttribute('src')).toBe('/icons/nofx-flow.svg')
     })
 
     it('should display registration closed heading', () => {
@@ -89,8 +89,10 @@ describe('RegistrationDisabled Component', () => {
     it('should have correct background color', () => {
       const { container } = renderComponent()
       const mainDiv = container.firstChild as HTMLElement
-      // Browser converts hex to rgb (cream paper theme)
-      expect(mainDiv.style.background).toMatch(/rgb\(241,\s*236,\s*226\)|#F1ECE2/i)
+      // Browser converts hex to rgb (Flow canvas theme)
+      expect(mainDiv.style.background).toMatch(
+        /rgb\(241,\s*236,\s*226\)|#F1ECE2/i
+      )
     })
 
     it('should have correct text color', () => {

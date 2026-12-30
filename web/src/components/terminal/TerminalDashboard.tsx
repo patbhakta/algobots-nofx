@@ -17,11 +17,10 @@ import { LiquidationMap } from './LiquidationMap'
 import { WinrateMatrix } from './WinrateMatrix'
 import { KlineChart } from './KlineChart'
 import { ExecutionLog } from './ExecutionLog'
+import { formatRequestError } from '../../lib/requestErrors'
 import { SignalMatrix } from './SignalMatrix'
 import { RiskRadar } from './RiskRadar'
 import { EdgeProfile } from './EdgeProfile'
-import type { PaperLoopLive } from '../../lib/api/paperLoop'
-import { PaperMarketPanel } from './PaperMarketPanel'
 import { useDemoEngine } from '../../lib/demo/useDemoEngine'
 
 // crypto majors trade on the Hyperliquid main dex (no hip3 cost/liq heatmap);
@@ -38,13 +37,12 @@ import { FlowMarkets } from './FlowMarkets'
 import './terminal.css'
 
 interface TerminalDashboardProps {
-  paper?: PaperLoopLive | true
   selectedTrader?: TraderInfo
   traders?: TraderInfo[]
   selectedTraderId?: string
   onTraderSelect: (traderId: string) => void
-  status?: Partial<SystemStatus>
-  account?: Partial<AccountInfo>
+  status?: SystemStatus
+  account?: AccountInfo
   positions?: Position[]
   decisions?: DecisionRecord[]
 }
@@ -109,7 +107,6 @@ function useTick(ms = 1000) {
 }
 
 export function TerminalDashboard({
-  paper,
   selectedTrader,
   traders,
   selectedTraderId,
@@ -175,36 +172,50 @@ export function TerminalDashboard({
   }
 
   const { data: realFullStats } = useSWR(
-    traderId && !paper ? ['full-stats', traderId] : null,
+    traderId ? ['full-stats', traderId] : null,
     () => api.getFullStats(traderId!, true),
     { refreshInterval: 30000, shouldRetryOnError: false }
   )
   const { data: realHistory } = useSWR(
-    traderId && !paper ? ['pos-history', traderId] : null,
+    traderId ? ['pos-history', traderId] : null,
     () => api.getPositionHistory(traderId!, 50, true),
     { refreshInterval: 60000, shouldRetryOnError: false }
   )
   const { data: realConfig } = useSWR(
-    traderId && !paper ? ['trader-config', traderId] : null,
+    traderId ? ['trader-config', traderId] : null,
     () => api.getTraderConfig(traderId!, true),
     { refreshInterval: 120000, shouldRetryOnError: false }
   )
   const { data: realFlow } = useSWR(
-    traderId && !paper ? ['flow-markets', traderId] : null,
+    traderId ? ['flow-markets', traderId] : null,
     () => api.getFlowMarkets(selectedTrader?.ai_model, 'mainnet', '1h', 50, true),
     // paid x402 endpoint — poll slowly (5m) to conserve claw402 funds; the
     // topology beam animation is client-side and stays fast regardless
     { refreshInterval: 300000, shouldRetryOnError: false }
   )
   const { data: realSignalRank } = useSWR(
-    traderId && !paper ? ['signal-rank', traderId] : null,
+    traderId ? ['signal-rank', traderId] : null,
     () => api.getDirectionChangeLeaderboard(30, true),
     // paid x402 endpoint — poll slowly (5m) to conserve claw402 funds
     { refreshInterval: 300000, shouldRetryOnError: false }
   )
 
-  // Data wiring: this deployment displays only authenticated paper evidence.
-  const demo = false
+  // Demo / showcase mode for product walkthroughs. Toggle with Shift+D (or the
+  // discreet corner dot). Generates a fast, profitable-looking US-equity dataset
+  // entirely client-side — it never touches the backend or any real account.
+  // When off, real data flows through unchanged.
+  const [demo, setDemo] = useState(false)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.shiftKey && (e.key === 'D' || e.key === 'd')) {
+        const el = document.activeElement
+        if (el && /^(input|textarea|select)$/i.test(el.tagName)) return
+        setDemo((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const sim = useDemoEngine(demo)
   const on = demo && !!sim
 
@@ -266,8 +277,8 @@ export function TerminalDashboard({
       : /USDT$/i.test(sourceSymbol) || CRYPTO_MAJORS.has(activeSym) ? 'core_perp' : 'hip3_perp'
   const activeRequestSymbol = activeMarketType === 'hip3_perp' ? `xyz:${activeSym}` : activeSym
 
-  const pnl = account?.total_pnl ?? NaN
-  const pnlPct = account?.total_pnl_pct ?? NaN
+  const pnl = account?.total_pnl ?? 0
+  const pnlPct = account?.total_pnl_pct ?? 0
   const up = pnl >= 0
   const running = status?.is_running
 
@@ -332,12 +343,32 @@ export function TerminalDashboard({
   }, [])
 
   return (
-    <div className="nofx-terminal" style={{ minHeight: '100vh', padding: 0 }}>
+    <div className="nofx-terminal nofx-dashboard" style={{ minHeight: '100vh', padding: 0 }}>
+      {/* discreet, unlabelled showcase toggle (Shift+D also works) */}
+      <button
+        type="button"
+        onClick={() => setDemo((v) => !v)}
+        aria-label="toggle presentation mode"
+        style={{
+          position: 'fixed',
+          right: 10,
+          bottom: 10,
+          zIndex: 9999,
+          width: 12,
+          height: 12,
+          padding: 0,
+          borderRadius: '50%',
+          border: 'none',
+          cursor: 'pointer',
+          background: on ? 'var(--tm-up)' : 'rgba(25,36,52,0.2)',
+          opacity: on ? 0.55 : 0.18,
+        }}
+      />
       {/* centered, capped content column — no border (keeps it from feeling
           embedded) but bounded so the aspect-ratio SVGs don't balloon on wide screens */}
       {navSlot &&
         createPortal(
-          <span className="nofx-terminal" style={{ background: 'transparent', display: 'flex', alignItems: 'center', gap: 12, marginLeft: 16, paddingLeft: 16, borderLeft: '1px solid rgba(26,24,19,0.15)', fontSize: 11 }}>
+          <span className="nofx-terminal" style={{ background: 'transparent', display: 'flex', alignItems: 'center', gap: 12, marginLeft: 16, paddingLeft: 16, borderLeft: '1px solid rgba(25,36,52,0.15)', fontSize: 11 }}>
             <span className="tm-sc" style={{ color: 'var(--tm-muted)' }}>orchestration</span>
             {traders && traders.length > 0 && (
               <select value={traderId || ''} onChange={(e) => onTraderSelect(e.target.value)} className="tm-mono"
@@ -351,11 +382,15 @@ export function TerminalDashboard({
           </span>,
           navSlot,
         )}
-      <div className="tm-box" style={{ maxWidth: 1280, margin: '0 auto', border: 'none' }}>
+      <div className="nofx-dashboard-heading">
+        <div><h1>Dashboard</h1><p>Performance, positions and your AI’s latest decisions.</p></div>
+        <span>Live account overview</span>
+      </div>
+      <div className="tm-box nofx-dashboard-body" style={{ maxWidth: 1280, margin: '0 auto', border: 'none' }}>
         {!on && status?.trading_blocked && (
           <div role="alert" className="tm-mono" style={{ margin: '8px 14px 0', padding: '12px', fontSize: 12, border: '1px solid var(--tm-dn)', color: 'var(--tm-dn)', background: 'rgba(200,60,40,0.06)' }}>
             <strong>Trading blocked / 交易已阻断</strong>
-            <div>{status.trading_error}</div>
+            <div className="tm-error">{formatRequestError(status.trading_error)}</div>
             <div>自动开仓、平仓不可用；请用主钱包重新签名授权。修复前不会为此决策轮次调用付费 AI 或数据。</div>
           </div>
         )}
@@ -389,7 +424,7 @@ export function TerminalDashboard({
         )}
         {/* config / identity strip — first row, flows directly under the global nav */}
         <div className="tm-mono" style={{ display: 'flex', gap: 16, padding: '6px 14px', fontSize: 11, color: 'var(--tm-ink-2)', flexWrap: 'wrap' }}>
-          <span style={{ fontWeight: 500 }}>{selectedTrader?.trader_name ?? 'Paper account'}</span>
+          <span style={{ fontWeight: 500 }}>{selectedTrader?.trader_name ?? 'AlgoBots'}</span>
           <span><span className="tm-sc">model </span>{(() => {
             const raw = config?.ai_model || status?.ai_model || ''
             if (!raw) return '—'
@@ -400,7 +435,7 @@ export function TerminalDashboard({
           <span><span className="tm-sc">lev </span>{config?.btc_eth_leverage ?? '—'}× / {config?.altcoin_leverage ?? '—'}×</span>
           <span><span className="tm-sc">scan </span>{scanMin}m</span>
           <span><span className="tm-sc">universe </span>{candidateCoins.length}</span>
-          <span><span className="tm-sc">positions </span>{paper ? (account?.position_count ?? '—') : positions?.length ?? 0}</span>
+          <span><span className="tm-sc">positions </span>{positions?.length ?? 0}</span>
           <span style={{ marginLeft: 'auto' }}><span className="tm-sc">next cycle </span>{countdown}</span>
         </div>
         <div className="tm-rule" />
@@ -408,7 +443,7 @@ export function TerminalDashboard({
         {/* metric row — "Total P/L" is equity-based (includes unrealized);
             "Realized P/L" is closed-trades only and matches PF/win-rate/sharpe,
             so the two never read as contradicting each other */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)' }}>
+        <div className="nofx-dashboard-metrics" style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)' }}>
           {[
             { l: 'Equity', v: fmtUsd(account?.total_equity), c: 'var(--tm-ink)' },
             { l: 'Total P/L · incl. unrealized', v: `${fmtUsd(pnl, true)} (${fmtPct(pnlPct)})`, c: up ? 'var(--tm-up)' : 'var(--tm-dn)' },
@@ -417,9 +452,9 @@ export function TerminalDashboard({
               v: fullStats != null ? fmtUsd(fullStats.total_pnl, true) : '—',
               c: fullStats != null && fullStats.total_pnl >= 0 ? 'var(--tm-up)' : 'var(--tm-dn)',
             },
-            { l: 'Profit factor', v: fullStats != null ? fullStats.profit_factor.toFixed(2) : '—', c: 'var(--tm-ink)' },
+            { l: 'Profit factor', v: fullStats != null && Number.isFinite(fullStats.profit_factor) ? fullStats.profit_factor.toFixed(2) : '—', c: 'var(--tm-ink)' },
             // max_drawdown_pct is already a percent (18.5 = -18.5%)
-            { l: 'Max drawdown', v: fullStats != null ? `-${fullStats.max_drawdown_pct.toFixed(1)}%` : '—', c: 'var(--tm-dn)' },
+            { l: 'Max drawdown', v: fullStats != null && Number.isFinite(fullStats.max_drawdown_pct) ? `-${fullStats.max_drawdown_pct.toFixed(1)}%` : '—', c: 'var(--tm-dn)' },
           ].map((m, i) => (
             <div key={m.l} style={{ padding: '12px 14px', borderRight: i < 4 ? cellBorder : 'none' }}>
               <div className="tm-sc">{m.l}</div>
@@ -455,22 +490,22 @@ export function TerminalDashboard({
             {/* cost/liq heatmap works for both synthetic (hip3_perp) and crypto
                 (perp) markets — pass the likely marketType; the component falls
                 back to the other one if the guess is wrong */}
-            {paper ? <PaperMarketPanel kind="liquidation" live={paper === true ? undefined : paper} /> : (<LiquidationMap
+            <LiquidationMap
               symbol={activeSym}
               demo={on}
               marketType={activeMarketType}
               height={ROW1_H - 130}
-            />)}
+            />
           </div>
           <div style={{ ...sc, borderRight: cellBorder, height: ROW1_H, overflow: 'hidden' }}>
-            {paper ? <PaperMarketPanel kind="book" live={paper === true ? undefined : paper} /> : (<OrderBook symbol={activeRequestSymbol} demo={on} markPrice={positions?.find((p) => baseLabel(p.symbol) === activeSym)?.entry_price} />)}
+            <OrderBook symbol={activeRequestSymbol} demo={on} markPrice={positions?.find((p) => baseLabel(p.symbol) === activeSym)?.entry_price} />
           </div>
           <div style={{ ...sc, height: ROW1_H, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
             <SignalMatrix items={signalRank?.items} max={18} active={activeSym} onSelect={setSelectedSym} />
             {/* the live K-line always sits under the selector and flexes to fill */}
             <div className="tm-rule" style={{ margin: '10px 0 8px' }} />
             <div style={{ flex: 1, minHeight: 0 }}>
-              {paper ? <PaperMarketPanel kind="prices" live={paper === true ? undefined : paper} /> : (<KlineChart symbol={activeRequestSymbol} fill demo={on} />)}
+              <KlineChart symbol={activeRequestSymbol} fill demo={on} />
             </div>
           </div>
         </div>
@@ -480,11 +515,11 @@ export function TerminalDashboard({
               Full-width panel under row 1; long/short grids side by side with
               click-to-drill address lists. ── */}
         <div style={sc}>
-          {paper ? <PaperMarketPanel kind="winrate" live={paper === true ? undefined : paper} /> : (<WinrateMatrix
+          <WinrateMatrix
             symbol={activeSym}
             demo={on}
             marketType={activeMarketType}
-          />)}
+          />
         </div>
         <div className="tm-rule" />
 
@@ -553,15 +588,15 @@ export function TerminalDashboard({
             <ExecutionLog decisions={decisions} height={432} />
           </div>
           <div style={{ ...sc, borderRight: cellBorder }}>
-            {paper ? <PaperMarketPanel kind="Risk telemetry" live={paper === true ? undefined : paper} /> : <RiskRadar positions={positions} account={account} config={config} fullStats={fullStats} />}
+            <RiskRadar positions={positions} account={account} config={config} fullStats={fullStats} />
           </div>
           <div style={sc}>
             {/* live open positions (the book right now) */}
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
               <span className="tm-px" style={{ fontSize: 11 }}>Positions</span>
               <span className="tm-sc">Current positions · live</span>
-              <span className="tm-sc" style={{ marginLeft: 'auto' }}>{paper ? account?.position_count ?? '—' : positions?.length ?? 0} open</span>
-              {traderId && !on && !paper && positions && positions.length > 0 && (
+              <span className="tm-sc" style={{ marginLeft: 'auto' }}>{positions?.length ?? 0} open</span>
+              {traderId && !on && positions && positions.length > 0 && (
                 <button
                   type="button"
                   onClick={() => void closeAllPositions(positions)}
@@ -636,7 +671,7 @@ export function TerminalDashboard({
                   })}
                 </tbody>
               </table>
-            ) : <div className="tm-sc" style={{ padding: '8px 0' }}>{paper ? 'Open position details unavailable in this feed; see paper receipts in Strategy.' : 'No open positions.'}</div>}
+            ) : <div className="tm-sc" style={{ padding: '8px 0' }}>No open positions.</div>}
 
             <div className="tm-rule" style={{ margin: '12px 0 10px' }} />
 
@@ -694,7 +729,7 @@ export function TerminalDashboard({
               <div key={s.symbol} style={{ marginBottom: 7 }}>
                 <div className="tm-mono" style={{ display: 'flex', fontSize: 11, marginBottom: 2 }}>
                   <span style={{ fontWeight: 500 }}>{baseLabel(s.symbol)}</span>
-                  <span className="tm-sc" style={{ marginLeft: 8 }}>{s.total_trades} trades · {s.win_rate.toFixed(0)}% win</span>
+                  <span className="tm-sc" style={{ marginLeft: 8 }}>{s.total_trades} trades · {Number.isFinite(s.win_rate) ? s.win_rate.toFixed(0) : '—'}% win</span>
                   <span className={s.total_pnl >= 0 ? 'tm-up' : 'tm-dn'} style={{ marginLeft: 'auto' }}>{fmtUsd(s.total_pnl, true)}</span>
                 </div>
                 <div style={{ height: 4, background: 'var(--tm-hair)' }}>

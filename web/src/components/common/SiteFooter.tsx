@@ -1,22 +1,25 @@
+import { OFFICIAL_LINKS } from '../../constants/branding'
 import { t, type Language } from '../../i18n/translations'
+import { BrandLogo } from './BrandLogo'
 
-interface SiteFooterProps {
-  language: Language
-}
-
-// ALG-3344: upstream GitHub/Twitter/Telegram buttons removed — copyright only.
-export function SiteFooter({ language }: SiteFooterProps) {
+export function SiteFooter({ language }: { language: Language }) {
   return (
-    <footer
-      className="mt-16"
-      style={{ borderTop: '1px solid rgba(26,24,19,0.14)', background: '#F7F4EC' }}
-    >
-      <div
-        className="max-w-[1920px] mx-auto px-6 py-6 text-center text-sm"
-        style={{ color: '#8A8478' }}
-      >
-        <p>{t('footerTitle', language)}</p>
-        <p className="mt-1">{t('footerWarning', language)}</p>
+    <footer className="nofx-site-footer">
+      <div className="nofx-site-footer-inner">
+        <BrandLogo />
+        <div>
+          <p>{t('footerTitle', language)}</p>
+          <p>{t('footerWarning', language)}</p>
+        </div>
+        <div className="nofx-site-footer-links">
+          <a
+            href={OFFICIAL_LINKS.github}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub ↗
+          </a>
+        </div>
       </div>
     </footer>
   )

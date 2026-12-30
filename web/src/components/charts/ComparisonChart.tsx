@@ -48,10 +48,8 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
   const { data: allTraderHistories, isLoading } = useSWR(
     traders.length > 0 ? `equity-histories-${tradersKey}-${selectedHours}` : null,
     async () => {
-      console.log('Fetching equity history with hours:', selectedHours)
       const traderIds = traders.map((trader) => trader.trader_id)
       const batchData = await api.getEquityHistoryBatch(traderIds, selectedHours)
-      console.log('Received data points:', Object.values(batchData.histories || {}).map((h: any) => h?.length))
       return traders.map((trader) => {
         const history = batchData.histories?.[trader.trader_id] || []
 
@@ -65,7 +63,7 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
           })
         }
 
-        return history
+        return { traderId: trader.trader_id, data: history }
       })
     },
     {
@@ -80,8 +78,16 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
     if (!allTraderHistories) {
       return traders.map(() => ({ data: undefined }))
     }
-    return allTraderHistories.map((data) => ({ data }))
-  }, [allTraderHistories, traders.length])
+    // The leaderboard re-sorts every 15s; histories were fetched in the order at
+    // fetch time. Re-align by trader_id so lines are never attributed to the
+    // wrong trader after a rank swap.
+    return traders.map((t) => {
+      const h = (allTraderHistories as { traderId: string; data: any }[]).find(
+        (x) => x.traderId === t.trader_id
+      )
+      return { data: h?.data }
+    })
+  }, [allTraderHistories, traders])
 
   const combinedData = useMemo(() => {
     const allLoaded = traderHistories.every((h) => h.data)
@@ -104,7 +110,9 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
     }
 
     traderHistories.forEach((history, index) => {
-      const trader = traders[index]
+      // histories are returned in the same order as `traders` was at fetch time,
+      // but the leaderboard re-sorts every 15s — map by id, never by position.
+      const trader = traders.find((t) => t.trader_id === history.traderId) || traders[index]
       if (!history.data) return
 
       history.data.forEach((point: any) => {
@@ -115,7 +123,10 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
           const date = new Date(normalizedTs)
           // Format time based on selected period
           let time: string
-          if (selectedHours <= 24) {
+          if (selectedHours === 0) {
+            // All history: show dates (with year when the span crosses one)
+            time = `${date.getMonth() + 1}/${date.getDate()}`
+          } else if (selectedHours <= 24) {
             // 1 day: show HH:mm
             time = date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
           } else if (selectedHours <= 72) {
@@ -191,11 +202,11 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
       <div className="flex flex-col items-center justify-center py-20">
         <div className="relative">
           <div className="w-16 h-16 border-4 border-t-transparent rounded-full animate-spin"
-               style={{ borderColor: '#E0483B', borderTopColor: 'transparent' }} />
+               style={{ borderColor: '#295be8', borderTopColor: 'transparent' }} />
           <TrendingUp className="w-6 h-6 absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
-                      style={{ color: '#E0483B' }} />
+                      style={{ color: '#295be8' }} />
         </div>
-        <div className="text-sm mt-4 font-medium" style={{ color: '#8A8478' }}>
+        <div className="text-sm mt-4 font-medium" style={{ color: '#707e92' }}>
           {t('loadingChartData', language) || 'Loading chart data...'}
         </div>
       </div>
@@ -206,13 +217,13 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
     return (
       <div className="flex flex-col items-center justify-center py-20">
         <div className="w-20 h-20 rounded-2xl flex items-center justify-center mb-4"
-             style={{ background: 'rgba(224, 72, 59, 0.1)' }}>
-          <BarChart3 className="w-10 h-10" style={{ color: '#E0483B', opacity: 0.6 }} />
+             style={{ background: 'rgba(41,91,232, 0.1)' }}>
+          <BarChart3 className="w-10 h-10" style={{ color: '#295be8', opacity: 0.6 }} />
         </div>
         <div className="text-lg font-bold mb-2" style={{ color: '#1A1813' }}>
           {t('noHistoricalData', language)}
         </div>
-        <div className="text-sm text-center max-w-xs" style={{ color: '#8A8478' }}>
+        <div className="text-sm text-center max-w-xs" style={{ color: '#707e92' }}>
           {t('dataWillAppear', language)}
         </div>
       </div>
@@ -262,16 +273,16 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
 
       return (
         <div
-          className="rounded-xl p-4 shadow-2xl backdrop-blur-sm"
+          className="rounded-xl p-4 shadow-2xl backdrop-blur-xs"
           style={{
-            background: 'rgba(247, 244, 236, 0.95)',
-            border: '1px solid rgba(224, 72, 59, 0.2)',
+            background: 'rgba(255,255,255, 0.95)',
+            border: '1px solid rgba(41,91,232, 0.2)',
             minWidth: '200px'
           }}
         >
-          <div className="flex items-center gap-2 mb-3 pb-2" style={{ borderBottom: '1px solid rgba(26, 24, 19, 0.14)' }}>
-            <Zap className="w-3.5 h-3.5" style={{ color: '#E0483B' }} />
-            <span className="text-xs font-medium" style={{ color: '#E0483B' }}>
+          <div className="flex items-center gap-2 mb-3 pb-2" style={{ borderBottom: '1px solid rgba(25,36,52, 0.14)' }}>
+            <Zap className="w-3.5 h-3.5" style={{ color: '#295be8' }} />
+            <span className="text-xs font-medium" style={{ color: '#295be8' }}>
               {dateStr} {data.time}
             </span>
           </div>
@@ -298,7 +309,7 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
                       {isPositive ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
                       {isPositive ? '+' : ''}{pnlPct.toFixed(2)}%
                     </div>
-                    <div className="text-[10px] mono" style={{ color: '#8A8478' }}>
+                    <div className="text-[10px] mono" style={{ color: '#707e92' }}>
                       ${equity?.toFixed(2)}
                     </div>
                   </div>
@@ -346,10 +357,10 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
               className="px-3 py-1.5 text-xs font-medium rounded-lg transition-all"
               style={{
                 background: selectedPeriod === period.key
-                  ? 'rgba(224, 72, 59, 0.15)'
-                  : 'rgba(26, 24, 19, 0.04)',
-                color: selectedPeriod === period.key ? '#E0483B' : '#8A8478',
-                border: `1px solid ${selectedPeriod === period.key ? 'rgba(224, 72, 59, 0.4)' : 'rgba(26, 24, 19, 0.14)'}`,
+                  ? 'rgba(41,91,232, 0.15)'
+                  : 'rgba(25,36,52, 0.04)',
+                color: selectedPeriod === period.key ? '#295be8' : '#707e92',
+                border: `1px solid ${selectedPeriod === period.key ? 'rgba(41,91,232, 0.4)' : 'rgba(25,36,52, 0.14)'}`,
               }}
             >
               {t(`comparisonChart.${period.key}`, language)}
@@ -363,8 +374,8 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
             <div key={trader.trader_id}
                  className="flex items-center gap-2 px-3 py-1.5 rounded-full transition-all hover:scale-105"
                  style={{
-                   background: idx === 0 ? 'rgba(224, 72, 59, 0.15)' : 'rgba(26, 24, 19, 0.04)',
-                   border: `1px solid ${idx === 0 ? 'rgba(224, 72, 59, 0.3)' : 'rgba(26, 24, 19, 0.14)'}`
+                   background: idx === 0 ? 'rgba(41,91,232, 0.15)' : 'rgba(25,36,52, 0.04)',
+                   border: `1px solid ${idx === 0 ? 'rgba(41,91,232, 0.3)' : 'rgba(25,36,52, 0.14)'}`
                  }}>
               <div className="w-2 h-2 rounded-full"
                    style={{ background: traderColor(trader.trader_id) }} />
@@ -392,7 +403,7 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
           transform: 'translate(-50%, -50%)',
           fontSize: '80px',
           fontWeight: 'bold',
-          color: 'rgba(224, 72, 59, 0.04)',
+          color: 'rgba(41,91,232, 0.04)',
           zIndex: 1,
           pointerEvents: 'none',
           fontFamily: 'monospace',
@@ -427,20 +438,20 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
               </filter>
             </defs>
 
-            <CartesianGrid strokeDasharray="3 3" stroke="rgba(26, 24, 19, 0.10)" vertical={false} />
+            <CartesianGrid strokeDasharray="3 3" stroke="rgba(25,36,52, 0.10)" vertical={false} />
 
             <XAxis
               dataKey="time"
-              stroke="#6B6557"
-              tick={{ fill: '#6B6557', fontSize: 10 }}
+              stroke="#637087"
+              tick={{ fill: '#637087', fontSize: 10 }}
               tickLine={false}
-              axisLine={{ stroke: 'rgba(26, 24, 19, 0.14)' }}
+              axisLine={{ stroke: 'rgba(25,36,52, 0.14)' }}
               interval={Math.max(Math.floor(displayData.length / 8), 1)}
             />
 
             <YAxis
-              stroke="#6B6557"
-              tick={{ fill: '#6B6557', fontSize: 10 }}
+              stroke="#637087"
+              tick={{ fill: '#637087', fontSize: 10 }}
               tickLine={false}
               axisLine={false}
               domain={calculateYDomain()}
@@ -453,7 +464,7 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
             {/* Zero reference line */}
             <ReferenceLine
               y={0}
-              stroke="rgba(26, 24, 19, 0.2)"
+              stroke="rgba(25,36,52, 0.2)"
               strokeDasharray="8 4"
               strokeWidth={1}
             />
@@ -537,16 +548,16 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
       {/* Bottom Stats */}
       <div className="grid grid-cols-4 gap-2">
         <div className="p-3 rounded-lg text-center"
-             style={{ background: 'rgba(224, 72, 59, 0.05)', border: '1px solid rgba(224, 72, 59, 0.1)' }}>
-          <div className="text-[10px] uppercase tracking-wider mb-1" style={{ color: '#8A8478' }}>
+             style={{ background: 'rgba(41,91,232, 0.05)', border: '1px solid rgba(41,91,232, 0.1)' }}>
+          <div className="text-[10px] uppercase tracking-wider mb-1" style={{ color: '#707e92' }}>
             {t('leader', language)}
           </div>
-          <div className="text-sm font-bold truncate" style={{ color: '#E0483B' }}>
+          <div className="text-sm font-bold truncate" style={{ color: '#295be8' }}>
             {leader?.trader_name || '-'}
           </div>
         </div>
         <div className="p-3 rounded-lg text-center" style={{ background: 'rgba(46, 139, 87, 0.05)' }}>
-          <div className="text-[10px] uppercase tracking-wider mb-1" style={{ color: '#8A8478' }}>
+          <div className="text-[10px] uppercase tracking-wider mb-1" style={{ color: '#707e92' }}>
             {t('leadPnL', language) || 'Lead PnL'}
           </div>
           <div className="text-sm font-bold mono"
@@ -554,16 +565,16 @@ export function ComparisonChart({ traders }: ComparisonChartProps) {
             {(leader?.currentPnl || 0) >= 0 ? '+' : ''}{(leader?.currentPnl || 0).toFixed(2)}%
           </div>
         </div>
-        <div className="p-3 rounded-lg text-center" style={{ background: 'rgba(26, 24, 19, 0.04)' }}>
-          <div className="text-[10px] uppercase tracking-wider mb-1" style={{ color: '#8A8478' }}>
+        <div className="p-3 rounded-lg text-center" style={{ background: 'rgba(25,36,52, 0.04)' }}>
+          <div className="text-[10px] uppercase tracking-wider mb-1" style={{ color: '#707e92' }}>
             {t('currentGap', language)}
           </div>
           <div className="text-sm font-bold mono" style={{ color: '#1A1813' }}>
             {gap}%
           </div>
         </div>
-        <div className="p-3 rounded-lg text-center" style={{ background: 'rgba(26, 24, 19, 0.04)' }}>
-          <div className="text-[10px] uppercase tracking-wider mb-1" style={{ color: '#8A8478' }}>
+        <div className="p-3 rounded-lg text-center" style={{ background: 'rgba(25,36,52, 0.04)' }}>
+          <div className="text-[10px] uppercase tracking-wider mb-1" style={{ color: '#707e92' }}>
             {t('dataPoints', language)}
           </div>
           <div className="text-sm font-bold mono" style={{ color: '#1A1813' }}>

@@ -7,7 +7,7 @@ export { CryptoService, httpClient }
 
 // Helper function to get auth headers
 export function getAuthHeaders(): Record<string, string> {
-  const token = localStorage.getItem('auth_token')
+  const token = (localStorage.getItem('api_token') || localStorage.getItem('auth_token'))
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   }

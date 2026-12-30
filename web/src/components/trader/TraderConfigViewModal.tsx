@@ -4,7 +4,8 @@ import { useLanguage } from '../../contexts/LanguageContext'
 import { PunkAvatar, getTraderAvatar } from '../common/PunkAvatar'
 
 // Extract the name part after the last underscore
-function getShortName(fullName: string): string {
+function getShortName(fullName: string | undefined): string {
+  if (!fullName) return '—'
   const parts = fullName.split('_')
   return parts.length > 1 ? parts[parts.length - 1] : fullName
 }
@@ -43,7 +44,7 @@ export function TraderConfigViewModal({
   )
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 backdrop-blur-xs">
       <div
         className="bg-nofx-bg-lighter border border-nofx-gold/20 rounded-xl shadow-2xl max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
@@ -108,15 +109,19 @@ export function TraderConfigViewModal({
               />
               <InfoRow
                 label={t('traderConfigView.aiModel', language)}
-                value={getShortName(traderData.ai_model).toUpperCase()}
+                value={(getShortName(traderData.ai_model) || '—').toUpperCase()}
               />
               <InfoRow
                 label={t('traderConfigView.exchange', language)}
-                value={getShortName(traderData.exchange_id).toUpperCase()}
+                value={(getShortName(traderData.exchange_id) || '—').toUpperCase()}
               />
               <InfoRow
                 label={t('traderConfigView.initialBalance', language)}
-                value={`$${traderData.initial_balance.toLocaleString()}`}
+                value={
+                  traderData.initial_balance !== undefined && traderData.initial_balance !== null
+                    ? `$${traderData.initial_balance.toLocaleString()}`
+                    : '—'
+                }
               />
               <InfoRow
                 label={t('traderConfigView.marginMode', language)}

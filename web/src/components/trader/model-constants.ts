@@ -1,7 +1,6 @@
 // Constants for AI model and provider configuration
-import { AI_PROVIDER_API_URL, AI_PROVIDER_ID } from '../../lib/ai-provider'
 
-export interface MarketDataModel {
+export interface Claw402Model {
   id: string
   name: string
   provider: string
@@ -38,19 +37,52 @@ export function getShortName(fullName: string): string {
   return parts.length > 1 ? parts[parts.length - 1] : fullName
 }
 
-export const DEFAULT_MARKET_DATA_MODEL = 'gpt-5.6'
+export const DEFAULT_CLAW402_MODEL = 'gpt-5.6'
 
-// Legacy catalog shape retained temporarily for API compatibility. New accounts
-// use subscription-backed AI providers and never fund a per-call wallet.
-export const MARKET_DATA_MODELS: MarketDataModel[] = [
+// Models available through Claw402 (x402 USDC payment protocol)
+// Must stay in sync with the claw402 catalog (GET /api/v1/catalog)
+// Indicative retail USD per 1M tokens, including gateway markup. DeepSeek
+// shows peak rates; GPT long-context multipliers and the per-request service
+// fee are separate. The live gateway quote/verified receipt is authoritative.
+export const CLAW402_MODELS: Claw402Model[] = [
   {
     id: 'gpt-6',
     name: 'GPT-6 Astra',
     provider: 'OpenAI',
     desc: 'Most capable · 1.05M context',
     brand: 'openai',
-    priceIn: 12.5,
-    priceOut: 50,
+    priceIn: 14.375,
+    priceOut: 57.5,
+    isNew: true,
+  },
+  {
+    id: 'gpt-6.1-sol',
+    name: 'GPT-6.1 Sol',
+    provider: 'OpenAI',
+    desc: 'Latest workhorse · 1.05M context',
+    brand: 'openai',
+    priceIn: 2.875,
+    priceOut: 11.5,
+    isNew: true,
+  },
+  {
+    id: 'gpt-6-sol',
+    name: 'GPT-6 Sol',
+    provider: 'OpenAI',
+    desc: 'Previous workhorse · 1.05M context',
+    brand: 'openai',
+    priceIn: 2.875,
+    priceOut: 11.5,
+    isNew: true,
+  },
+  {
+    id: 'gpt-6-luna',
+    name: 'GPT-6 Luna',
+    provider: 'OpenAI',
+    desc: 'Fast and cost-efficient · 1.05M context',
+    brand: 'openai',
+    priceIn: 0.14375,
+    priceOut: 0.575,
     isNew: true,
   },
   {
@@ -59,8 +91,8 @@ export const MARKET_DATA_MODELS: MarketDataModel[] = [
     provider: 'OpenAI',
     desc: 'Previous flagship',
     brand: 'openai',
-    priceIn: 5,
-    priceOut: 30,
+    priceIn: 5.75,
+    priceOut: 34.5,
   },
   {
     id: 'gpt-5.6-terra',
@@ -68,8 +100,8 @@ export const MARKET_DATA_MODELS: MarketDataModel[] = [
     provider: 'OpenAI',
     desc: 'Balanced',
     brand: 'openai',
-    priceIn: 2.5,
-    priceOut: 15,
+    priceIn: 2.875,
+    priceOut: 17.25,
   },
   {
     id: 'gpt-5.6-luna',
@@ -77,8 +109,8 @@ export const MARKET_DATA_MODELS: MarketDataModel[] = [
     provider: 'OpenAI',
     desc: 'Cost-efficient',
     brand: 'openai',
-    priceIn: 1,
-    priceOut: 6,
+    priceIn: 1.15,
+    priceOut: 6.9,
   },
   {
     id: 'claude-fable',
@@ -86,8 +118,8 @@ export const MARKET_DATA_MODELS: MarketDataModel[] = [
     provider: 'Anthropic',
     desc: 'Most capable',
     brand: 'claude',
-    priceIn: 10,
-    priceOut: 50,
+    priceIn: 14.375,
+    priceOut: 57.5,
   },
   {
     id: 'claude-opus',
@@ -95,17 +127,17 @@ export const MARKET_DATA_MODELS: MarketDataModel[] = [
     provider: 'Anthropic',
     desc: 'Coding & agents flagship',
     brand: 'claude',
-    priceIn: 5,
-    priceOut: 25,
+    priceIn: 7.1875,
+    priceOut: 28.75,
   },
   {
     id: 'deepseek-v4-flash',
-    name: 'DeepSeek-V4 Flash',
+    name: 'DeepSeek V4.1 Flash',
     provider: 'DeepSeek',
     desc: 'Fast general model',
     brand: 'deepseek',
-    priceIn: 0.14,
-    priceOut: 0.28,
+    priceIn: 0.345,
+    priceOut: 1.38,
   },
   {
     id: 'deepseek-v4-pro',
@@ -113,8 +145,8 @@ export const MARKET_DATA_MODELS: MarketDataModel[] = [
     provider: 'DeepSeek',
     desc: 'Advanced reasoning',
     brand: 'deepseek',
-    priceIn: 1.74,
-    priceOut: 3.48,
+    priceIn: 1.518,
+    priceOut: 4.554,
   },
   {
     id: 'glm-5',
@@ -122,17 +154,17 @@ export const MARKET_DATA_MODELS: MarketDataModel[] = [
     provider: 'Z.ai',
     desc: 'Deep reasoning flagship',
     brand: 'zhipu',
-    priceIn: 0.6,
-    priceOut: 2,
+    priceIn: 1.15,
+    priceOut: 3.68,
   },
 ]
 
 // AI Provider configuration - default models and API links
 export const AI_PROVIDER_CONFIG: Record<string, AIProviderConfig> = {
-  [AI_PROVIDER_ID]: {
-    defaultModel: DEFAULT_MARKET_DATA_MODEL,
-    apiUrl: AI_PROVIDER_API_URL,
-    apiName: 'Market Data',
+  claw402: {
+    defaultModel: DEFAULT_CLAW402_MODEL,
+    apiUrl: 'https://claw402.ai',
+    apiName: 'Claw402',
   },
 }
 

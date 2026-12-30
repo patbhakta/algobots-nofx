@@ -1,58 +1,182 @@
-import { Link } from 'react-router-dom'
+import { BrandLogo } from '../common/BrandLogo'
+import { Github, Send, ExternalLink } from 'lucide-react'
 import { t, Language } from '../../i18n/translations'
-import { ROUTES } from '../../router/paths'
+import { OFFICIAL_LINKS } from '../../constants/branding'
 
 interface FooterSectionProps {
   language: Language
 }
 
-// ALG-3344: gutted to brand + in-app nav + copyright. The upstream footer
-// carried GitHub stars/forks, docs/issues/PR links and exchange referral
-// badges — none of which belong in a private build.
 export default function FooterSection({ language }: FooterSectionProps) {
-  const navLinks = [
-    { to: ROUTES.data, label: 'Data' },
-    { to: ROUTES.traders, label: t('configNav', language) },
-    { to: ROUTES.dashboard, label: t('dashboardNav', language) },
-    { to: ROUTES.strategy, label: t('strategyNav', language) },
-    { to: ROUTES.competition, label: t('realtimeNav', language) },
-    { to: ROUTES.faq, label: t('faqNav', language) },
-  ]
+  const links = {
+    social: [
+      { name: 'GitHub', href: OFFICIAL_LINKS.github, icon: Github },
+      {
+        name: 'X (Twitter)',
+        href: OFFICIAL_LINKS.twitter || undefined,
+        icon: () => (
+          <svg viewBox="0 0 24 24" className="w-4 h-4" fill="currentColor">
+            <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+          </svg>
+        ),
+      },
+      { name: 'Telegram Community', href: OFFICIAL_LINKS.telegram || undefined, icon: Send },
+    ],
+    resources: [
+      {
+        name: language === 'zh' ? 'Documentation' : 'Documentation',
+        href: 'https://github.com/patbhakta/algobots-nofx/blob/main/README.md',
+      },
+      { name: 'Issues', href: 'https://github.com/patbhakta/algobots-nofx/issues' },
+      { name: 'Pull Requests', href: 'https://github.com/patbhakta/algobots-nofx/pulls' },
+    ],
+    supporters: [
+      { name: 'Binance', href: 'https://www.binance.com/join?ref=AlgoBotsENG' },
+      { name: 'Bybit', href: 'https://partner.bybit.com/b/83856' },
+      { name: 'OKX', href: 'https://www.okx.com/join/1865360' },
+      {
+        name: 'Bitget',
+        href: 'https://www.bitget.com/referral/register?from=referral&clacCode=c8a43172',
+      },
+      { name: 'Gate.io', href: 'https://www.gatenode.xyz/share/VQBGUAxY' },
+      { name: 'KuCoin', href: 'https://www.kucoin.com/r/broker/CXEV7XKK' },
+      {
+        name: 'Hyperliquid',
+        href: 'https://app.hyperliquid.xyz/join/AITRADING',
+      },
+      {
+        name: 'Aster DEX',
+        href: 'https://www.asterdex.com/en/referral/fdfc0e',
+      },
+      { name: 'Lighter', href: 'https://app.lighter.xyz/?referral=68151432' },
+    ],
+  }
 
   return (
-    <footer style={{ background: '#F1ECE2', borderTop: '1px solid rgba(26, 24, 19, 0.14)' }}>
-      <div className="max-w-6xl mx-auto px-4 py-8">
-        <div className="flex flex-col items-center gap-6 md:flex-row md:justify-between">
+    <footer
+      style={{
+        background: '#F1ECE2',
+        borderTop: '1px solid rgba(25,36,52, 0.14)',
+      }}
+    >
+      <div className="max-w-6xl mx-auto px-4 py-8 md:py-12">
+        {/* Top Section */}
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-8 md:gap-10 mb-8 md:mb-12">
           {/* Brand */}
-          <Link to={ROUTES.home} className="flex items-center gap-3 transition-opacity hover:opacity-80">
-            <img src="/icons/algobots.svg" alt="AlgoBots Logo" className="w-8 h-8" />
-            <span className="text-xl font-bold" style={{ color: '#1A1813' }}>
-              AlgoBots
-            </span>
-          </Link>
+          <div className="md:col-span-1">
+            <div className="flex items-center gap-3 mb-4">
+              <BrandLogo />
+            </div>
+            <p className="text-sm mb-6" style={{ color: '#707e92' }}>
+              {t('futureStandardAI', language)}
+            </p>
+            {/* Social Icons */}
+            <div className="flex items-center gap-3">
+              {links.social.map((link) => (
+                <a
+                  key={link.name}
+                  href={link.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-9 h-9 rounded-lg flex items-center justify-center transition-all hover:scale-110"
+                  style={{
+                    background: '#edf1f7',
+                    color: '#707e92',
+                  }}
+                  title={link.name}
+                >
+                  <link.icon className="w-4 h-4" />
+                </a>
+              ))}
+            </div>
+          </div>
 
-          {/* Nav links */}
-          <nav className="flex flex-wrap items-center justify-center gap-x-6 gap-y-3">
-            {navLinks.map((link) => (
-              <Link
-                key={link.to}
-                to={link.to}
-                className="text-sm transition-colors hover:text-[#E0483B]"
-                style={{ color: '#8A8478' }}
-              >
-                {link.label}
-              </Link>
-            ))}
-          </nav>
+          {/* Links */}
+          <div>
+            <h4
+              className="text-sm font-semibold mb-4"
+              style={{ color: '#1A1813' }}
+            >
+              {t('links', language)}
+            </h4>
+            <ul className="space-y-3">
+              {links.social.map((link) => (
+                <li key={link.name}>
+                  <a
+                    href={link.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-sm transition-colors hover:text-[#295be8]"
+                    style={{ color: '#707e92' }}
+                  >
+                    {link.name}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* Resources */}
+          <div>
+            <h4
+              className="text-sm font-semibold mb-4"
+              style={{ color: '#1A1813' }}
+            >
+              {t('resources', language)}
+            </h4>
+            <ul className="space-y-3">
+              {links.resources.map((link) => (
+                <li key={link.name}>
+                  <a
+                    href={link.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-sm transition-colors hover:text-[#295be8] inline-flex items-center gap-1"
+                    style={{ color: '#707e92' }}
+                  >
+                    {link.name}
+                    <ExternalLink className="w-3 h-3 opacity-50" />
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* Supporters */}
+          <div>
+            <h4
+              className="text-sm font-semibold mb-4"
+              style={{ color: '#1A1813' }}
+            >
+              {t('supporters', language)}
+            </h4>
+            <div className="flex flex-wrap gap-2">
+              {links.supporters.map((link) => (
+                <a
+                  key={link.name}
+                  href={link.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs border border-[rgba(25,36,52,0.14)] bg-nofx-bg-lighter rounded-sm px-3 py-1.5 transition-all hover:border-[#295be8] hover:text-[#295be8] hover:bg-[#295be8]/10"
+                  style={{ color: '#707e92' }}
+                >
+                  {link.name}
+                </a>
+              ))}
+            </div>
+          </div>
         </div>
 
-        {/* Copyright */}
+        {/* Bottom Section */}
         <div
-          className="mt-8 pt-6 text-center text-xs"
-          style={{ color: '#8A8478', borderTop: '1px solid rgba(26, 24, 19, 0.14)' }}
+          className="pt-6 text-center text-xs"
+          style={{
+            color: '#707e92',
+            borderTop: '1px solid rgba(25,36,52, 0.14)',
+          }}
         >
           <p className="mb-2">{t('footerTitle', language)}</p>
-          <p style={{ color: '#B4B2A9' }}>{t('footerWarning', language)}</p>
+          <p style={{ color: '#a3adbd' }}>{t('footerWarning', language)}</p>
         </div>
       </div>
     </footer>

@@ -26,15 +26,21 @@ export function CompetitionPage() {
     }
   )
 
+  const [clickNote, setClickNote] = useState<string | null>(null)
+
   const handleTraderClick = async (traderId: string) => {
+    setClickNote(null)
     try {
       const traderConfig = await api.getPublicTraderConfig(traderId)
       setSelectedTrader(traderConfig)
       setIsModalOpen(true)
     } catch (error) {
       console.error('Failed to fetch trader config:', error)
-      // For logged-out users we do not show detailed config; this is expected behavior
-      // The competition page is mainly for viewing the leaderboard and basic info
+      // Detailed config exists only for live traders; backtest entries have none.
+      setClickNote(
+        'No detailed config for this entry — backtests show summary stats only.'
+      )
+      setTimeout(() => setClickNote(null), 4000)
     }
   }
 
@@ -51,17 +57,17 @@ export function CompetitionPage() {
             <div className="animate-pulse bg-nofx-bg-lighter border border-nofx-gold/20 rounded-xl p-8">
               <div className="flex items-center justify-between mb-6">
                 <div className="space-y-3 flex-1">
-                  <div className="h-8 w-64 bg-nofx-bg-deeper rounded"></div>
-                  <div className="h-4 w-48 bg-nofx-bg-deeper rounded"></div>
+                  <div className="h-8 w-64 bg-nofx-bg-deeper rounded-sm"></div>
+                  <div className="h-4 w-48 bg-nofx-bg-deeper rounded-sm"></div>
                 </div>
-                <div className="h-12 w-32 bg-nofx-bg-deeper rounded"></div>
+                <div className="h-12 w-32 bg-nofx-bg-deeper rounded-sm"></div>
               </div>
             </div>
             <div className="bg-nofx-bg-lighter border border-nofx-gold/20 rounded-xl p-6">
-              <div className="h-6 w-40 mb-4 bg-nofx-bg-deeper rounded"></div>
+              <div className="h-6 w-40 mb-4 bg-nofx-bg-deeper rounded-sm"></div>
               <div className="space-y-3">
-                <div className="h-20 w-full bg-nofx-bg-deeper rounded"></div>
-                <div className="h-20 w-full bg-nofx-bg-deeper rounded"></div>
+                <div className="h-20 w-full bg-nofx-bg-deeper rounded-sm"></div>
+                <div className="h-20 w-full bg-nofx-bg-deeper rounded-sm"></div>
               </div>
             </div>
           </div>
@@ -91,7 +97,7 @@ export function CompetitionPage() {
                 >
                   {t('aiCompetition', language)}
                   <span
-                    className="text-xs font-normal px-2 py-1 rounded bg-nofx-gold/10 text-nofx-gold border border-nofx-gold/20"
+                    className="text-xs font-normal px-2 py-1 rounded-sm bg-nofx-gold/10 text-nofx-gold border border-nofx-gold/20"
                   >
                     0 {t('traders', language)}
                   </span>
@@ -147,7 +153,7 @@ export function CompetitionPage() {
               >
                 {t('aiCompetition', language)}
                 <span
-                  className="text-xs font-normal px-2 py-1 rounded bg-nofx-gold/10 text-nofx-gold border border-nofx-gold/20"
+                  className="text-xs font-normal px-2 py-1 rounded-sm bg-nofx-gold/10 text-nofx-gold border border-nofx-gold/20"
                 >
                   {competition.count} {t('traders', language)}
                 </span>
@@ -173,7 +179,7 @@ export function CompetitionPage() {
               }}
             >
               {(leader?.total_pnl ?? 0) >= 0 ? '+' : ''}
-              {leader?.total_pnl_pct?.toFixed(2) || '0.00'}%
+              {Number(leader?.total_pnl_pct ?? 0).toFixed(2)}%
             </div>
           </div>
         </div>
@@ -210,11 +216,19 @@ export function CompetitionPage() {
                 {t('leaderboard', language)}
               </h2>
               <div
-                className="text-xs px-2 py-1 rounded bg-nofx-gold/10 text-nofx-gold border border-nofx-gold/20"
+                className="text-xs px-2 py-1 rounded-sm bg-nofx-gold/10 text-nofx-gold border border-nofx-gold/20"
               >
                 {t('live', language)}
               </div>
             </div>
+            {clickNote && (
+              <div
+                className="mb-3 text-xs px-3 py-2 rounded-sm bg-nofx-bg border border-nofx-gold/30 text-nofx-text-muted"
+                data-testid="trader-click-note"
+              >
+                {clickNote}
+              </div>
+            )}
             <div className="space-y-2">
               {sortedTraders.map((trader, index) => {
                 const isLeader = index === 0
@@ -227,14 +241,14 @@ export function CompetitionPage() {
                   <div
                     key={trader.trader_id}
                     onClick={() => handleTraderClick(trader.trader_id)}
-                    className="rounded p-3 transition-all duration-300 hover:translate-y-[-1px] cursor-pointer hover:shadow-lg"
+                    className="rounded-sm p-3 transition-all duration-300 hover:-translate-y-px cursor-pointer hover:shadow-lg"
                     style={{
                       background: isLeader
-                        ? 'rgba(224, 72, 59, 0.08)'
-                        : '#F7F4EC',
-                      border: `1px solid ${isLeader ? 'rgba(224, 72, 59, 0.4)' : 'rgba(26,24,19,0.14)'}`,
+                        ? 'rgba(41,91,232, 0.08)'
+                        : '#ffffff',
+                      border: `1px solid ${isLeader ? 'rgba(41,91,232, 0.4)' : 'rgba(25,36,52,0.14)'}`,
                       boxShadow: isLeader
-                        ? '0 0 0 1px rgba(224, 72, 59, 0.15)'
+                        ? '0 0 0 1px rgba(41,91,232, 0.15)'
                         : 'none',
                     }}
                   >
@@ -246,13 +260,13 @@ export function CompetitionPage() {
                           className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold"
                           style={{
                             background: index === 0
-                              ? '#E0483B'
+                              ? '#295be8'
                               : index === 1
                                 ? 'linear-gradient(135deg, #C0C0C0 0%, #E8E8E8 100%)'
                                 : index === 2
                                   ? 'linear-gradient(135deg, #CD7F32 0%, #E8A64C 100%)'
-                                  : '#E8E2D5',
-                            color: index === 0 ? '#fff' : index < 3 ? '#000' : '#8A8478',
+                                  : '#edf1f7',
+                            color: index === 0 ? '#fff' : index < 3 ? '#000' : '#707e92',
                           }}
                         >
                           {index + 1}
@@ -274,8 +288,8 @@ export function CompetitionPage() {
                             className="text-xs mono font-semibold"
                             style={{ color: traderColor }}
                           >
-                            {trader.ai_model.toUpperCase()} +{' '}
-                            {trader.exchange.toUpperCase()}
+                            {(trader.ai_model || '?').toUpperCase()} +{' '}
+                            {(trader.exchange || '?').toUpperCase()}
                           </div>
                         </div>
                       </div>
@@ -284,20 +298,20 @@ export function CompetitionPage() {
                       <div className="flex items-center gap-2 md:gap-3 flex-wrap md:flex-nowrap">
                         {/* Total Equity */}
                         <div className="text-right">
-                          <div className="text-xs" style={{ color: '#8A8478' }}>
+                          <div className="text-xs" style={{ color: '#707e92' }}>
                             {t('equity', language)}
                           </div>
                           <div
                             className="text-xs md:text-sm font-bold mono"
                             style={{ color: '#1A1813' }}
                           >
-                            {trader.total_equity?.toFixed(2) || '0.00'}
+                            {Number(trader.total_equity ?? 0).toFixed(2)}
                           </div>
                         </div>
 
                         {/* P&L */}
                         <div className="text-right min-w-[70px] md:min-w-[90px]">
-                          <div className="text-xs" style={{ color: '#8A8478' }}>
+                          <div className="text-xs" style={{ color: '#707e92' }}>
                             {t('pnl', language)}
                           </div>
                           <div
@@ -310,20 +324,20 @@ export function CompetitionPage() {
                             }}
                           >
                             {(trader.total_pnl ?? 0) >= 0 ? '+' : ''}
-                            {trader.total_pnl_pct?.toFixed(2) || '0.00'}%
+                            {Number(trader.total_pnl_pct ?? 0).toFixed(2)}%
                           </div>
                           <div
                             className="text-xs mono"
-                            style={{ color: '#8A8478' }}
+                            style={{ color: '#707e92' }}
                           >
                             {(trader.total_pnl ?? 0) >= 0 ? '+' : ''}
-                            {trader.total_pnl?.toFixed(2) || '0.00'}
+                            {Number(trader.total_pnl ?? 0).toFixed(2)}
                           </div>
                         </div>
 
                         {/* Positions */}
                         <div className="text-right">
-                          <div className="text-xs" style={{ color: '#8A8478' }}>
+                          <div className="text-xs" style={{ color: '#707e92' }}>
                             {t('pos', language)}
                           </div>
                           <div
@@ -332,15 +346,15 @@ export function CompetitionPage() {
                           >
                             {trader.position_count}
                           </div>
-                          <div className="text-xs" style={{ color: '#8A8478' }}>
-                            {trader.margin_used_pct.toFixed(1)}%
+                          <div className="text-xs" style={{ color: '#707e92' }}>
+                            {Number(trader.margin_used_pct ?? 0).toFixed(1)}%
                           </div>
                         </div>
 
                         {/* Status */}
                         <div>
                           <div
-                            className="px-2 py-1 rounded text-xs font-bold"
+                            className="px-2 py-1 rounded-sm text-xs font-bold"
                             style={
                               trader.is_running
                                 ? {
@@ -395,7 +409,7 @@ export function CompetitionPage() {
                 return (
                   <div
                     key={trader.trader_id}
-                    className="p-4 rounded transition-all duration-300 hover:scale-[1.02]"
+                    className="p-4 rounded-sm transition-all duration-300 hover:scale-[1.02]"
                     style={
                       isWinning
                         ? {
@@ -404,8 +418,8 @@ export function CompetitionPage() {
                           boxShadow: 'none',
                         }
                         : {
-                          background: '#F7F4EC',
-                          border: '1px solid rgba(26,24,19,0.14)',
+                          background: '#ffffff',
+                          border: '1px solid rgba(25,36,52,0.14)',
                           boxShadow: 'none',
                         }
                     }
@@ -436,7 +450,7 @@ export function CompetitionPage() {
                       >
                         {trader.total_pnl_pct != null &&
                           !isNaN(trader.total_pnl_pct)
-                          ? `${trader.total_pnl_pct >= 0 ? '+' : ''}${trader.total_pnl_pct.toFixed(2)}%`
+                          ? `${Number(trader.total_pnl_pct ?? 0) >= 0 ? '+' : ''}${Number(trader.total_pnl_pct ?? 0).toFixed(2)}%`
                           : '—'}
                       </div>
                       {hasValidData && isWinning && gap > 0 && (
@@ -460,7 +474,7 @@ export function CompetitionPage() {
                       {!hasValidData && (
                         <div
                           className="text-xs font-semibold"
-                          style={{ color: '#8A8478' }}
+                          style={{ color: '#707e92' }}
                         >
                           —
                         </div>

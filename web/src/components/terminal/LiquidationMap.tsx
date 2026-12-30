@@ -3,17 +3,18 @@ import useSWR from 'swr'
 import { api } from '../../lib/api'
 import type { VergexHeatmapBin } from '../../lib/api/data'
 import { demoSeedPrice, demoTick } from '../../lib/demo/demoUniverse'
+import { formatRequestError } from '../../lib/requestErrors'
 
 const lmRnd = (a: number, b: number) => a + Math.random() * (b - a)
 
 /**
- * LiquidationMap renders the vergex cost / liquidation heatmap as a
+ * LiquidationMap renders the vergex (claw402) cost / liquidation heatmap as a
  * vertical price ladder — position-cost concentration plus liquidation fuel by
  * price level. Long metrics diverge right, short metrics diverge left from the
  * mark price. Cream-themed adaptation of a Bloomberg-style liquidation map.
  *
- * Live adapter data (hip3_perp synthetic markets). Polled at 5 min to spare
- * the data adapter.
+ * Real paid data only (hip3_perp synthetic markets). Polled at 5 min to spare
+ * the claw402 wallet.
  */
 
 const C_LONG_COST = 'var(--tm-up)' // forest green
@@ -221,7 +222,7 @@ export function LiquidationMap({ symbol, marketType = 'hip3_perp', height = 460,
       </div>
 
       {error ? (
-        <div className="tm-sc" style={{ padding: '16px 0' }}>Heatmap unavailable for {view.dispSymbol}. {error instanceof Error ? error.message : 'Request failed.'} No automatic paid retry.</div>
+        <div role="alert" className="tm-error" style={{ padding: '16px 0' }}>Heatmap unavailable for {view.dispSymbol}. {formatRequestError(error)} No automatic paid retry.</div>
       ) : !view.rows.length ? (
         <div className="tm-sc" style={{ padding: '16px 0' }}>{isLoading ? 'Loading cost/liquidation map…' : 'No heatmap data in the selected range.'}</div>
       ) : (
@@ -245,7 +246,7 @@ export function LiquidationMap({ symbol, marketType = 'hip3_perp', height = 460,
                   gridTemplateColumns: '52px 1fr 1fr',
                   alignItems: 'center',
                   height: rowH,
-                  background: hover === i ? 'rgba(26,24,19,0.05)' : 'transparent',
+                  background: hover === i ? 'rgba(25,36,52,0.05)' : 'transparent',
                   borderTop: isMark ? '1px solid var(--tm-red)' : 'none',
                 }}
               >

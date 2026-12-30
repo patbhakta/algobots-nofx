@@ -2,13 +2,13 @@ import { Brain, Landmark, Rocket, Sparkles } from 'lucide-react'
 
 interface BeginnerGuideCardsProps {
   language: string
-  marketDataReady: boolean
+  claw402Ready: boolean
   exchangeReady: boolean
   strategyReady: boolean
   traderReady: boolean
   canCreateTrader: boolean
   walletAddress?: string | null
-  onQuickSetupMarketData: () => void
+  onQuickSetupClaw402: () => void
   onOpenExchange: () => void
   onOpenStrategy: () => void
   onCreateTrader: () => void
@@ -21,18 +21,18 @@ function truncateAddress(address: string) {
 
 export function BeginnerGuideCards({
   language,
-  marketDataReady,
+  claw402Ready,
   exchangeReady,
   strategyReady,
   traderReady,
   canCreateTrader,
   walletAddress,
-  onQuickSetupMarketData,
+  onQuickSetupClaw402,
   onOpenExchange,
   onOpenStrategy,
   onCreateTrader,
 }: BeginnerGuideCardsProps) {
-  const isZh = (language as string) === 'zh'
+  const isZh = language === 'zh'
 
   const cards = [
     {
@@ -40,25 +40,25 @@ export function BeginnerGuideCards({
       icon: Brain,
       title: isZh ? '1. Fast AI' : '1. Fast AI',
       desc: isZh
-        ? 'Subscription AI uses Binance, Polymarket, and IBKR context by default.'
-        : 'Subscription AI uses Binance, Polymarket, and IBKR context by default.',
+        ? 'Start with Claw402 + DeepSeek. No model picking needed for the first run.'
+        : 'Start with Claw402 + DeepSeek. No model picking needed for the first run.',
       meta: walletAddress
         ? isZh
           ? `Wallet ${truncateAddress(walletAddress)}`
           : `Wallet ${truncateAddress(walletAddress)}`
         : isZh
-          ? 'Included with subscription'
-          : 'Included with subscription',
-      ready: marketDataReady,
-      actionLabel: marketDataReady
+          ? 'Pay per call with Base USDC'
+          : 'Pay per call with Base USDC',
+      ready: claw402Ready,
+      actionLabel: claw402Ready
         ? isZh
           ? 'Configured'
           : 'Configured'
         : isZh
           ? 'One-click setup'
           : 'One-click setup',
-      onAction: onQuickSetupMarketData,
-      disabled: marketDataReady,
+      onAction: onQuickSetupClaw402,
+      disabled: claw402Ready,
     },
     {
       key: 'exchange',

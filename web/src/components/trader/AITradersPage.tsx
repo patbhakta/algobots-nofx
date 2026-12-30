@@ -1,12 +1,10 @@
 import { useState, useEffect } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import useSWR from 'swr'
 import { api } from '../../lib/api'
-import { ApiError } from '../../lib/httpClient'
 import { ROUTES } from '../../router/paths'
 import type {
   TraderInfo,
-  CreateTraderRequest,
   AIModel,
   Exchange,
   ExchangeAccountState,
@@ -14,38 +12,28 @@ import type {
 import { useLanguage } from '../../contexts/LanguageContext'
 import { t } from '../../i18n/translations'
 import { useAuth } from '../../contexts/AuthContext'
-import { TraderConfigModal } from './TraderConfigModal'
-import { DeepVoidBackground } from '../common/DeepVoidBackground'
 import { ExchangeConfigModal } from './ExchangeConfigModal'
-import { TelegramConfigModal } from './TelegramConfigModal'
 import { ModelConfigModal } from './ModelConfigModal'
 import { ConfigStatusGrid } from './ConfigStatusGrid'
-import { TradersList } from './TradersList'
-import { Bot, Plus, MessageCircle } from 'lucide-react'
+import { ArrowUpRight, Cable, RefreshCw, Settings2 } from 'lucide-react'
+import './ConfigPage.css'
 import { confirmToast } from '../../lib/notify'
 import { toast } from 'sonner'
 
-interface AITradersPageProps {
-  onTraderSelect?: (traderId: string) => void
-}
-
-export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
+export function AITradersPage() {
   const { language } = useLanguage()
   const { user, token } = useAuth()
   const navigate = useNavigate()
-  const [searchParams, setSearchParams] = useSearchParams()
-  const [showCreateModal, setShowCreateModal] = useState(false)
-  const [showEditModal, setShowEditModal] = useState(false)
+  const [configsLoading, setConfigsLoading] = useState(true)
+  const [configError, setConfigError] = useState('')
   const [showModelModal, setShowModelModal] = useState(false)
   const [showExchangeModal, setShowExchangeModal] = useState(false)
-  const [showTelegramModal, setShowTelegramModal] = useState(false)
   const [editingModel, setEditingModel] = useState<string | null>(null)
   const [editingExchange, setEditingExchange] = useState<string | null>(null)
   const [initialModelId, setInitialModelId] = useState<string | null>(null)
   const [initialExchangeType, setInitialExchangeType] = useState<string | null>(
     null
   )
-  const [editingTrader, setEditingTrader] = useState<any>(null)
   const [allModels, setAllModels] = useState<AIModel[]>([])
   const [allExchanges, setAllExchanges] = useState<Exchange[]>([])
   const [exchangeAccountStates, setExchangeAccountStates] = useState<
@@ -53,51 +41,59 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
   >({})
   const [isExchangeAccountStatesLoading, setIsExchangeAccountStatesLoading] =
     useState(false)
+  const [accountStateError, setAccountStateError] = useState('')
   const [supportedModels, setSupportedModels] = useState<AIModel[]>([])
-  const [visibleTraderAddresses, setVisibleTraderAddresses] = useState<
-    Set<string>
-  >(new Set())
   const [visibleExchangeAddresses, setVisibleExchangeAddresses] = useState<
     Set<string>
   >(new Set())
   const [copiedId, setCopiedId] = useState<string | null>(null)
 
-  const loadConfigs = async () => {
-    if (!user || !token) {
-      const models = await api.getSupportedModels()
-      setSupportedModels(models)
-      return
-    }
-
+  const refreshAccountStates = async () => {
     setIsExchangeAccountStatesLoading(true)
+    setAccountStateError('')
     try {
-      const [modelConfigs, exchangeConfigs, models, accountStateResponse] =
-        await Promise.all([
-          api.getModelConfigs(),
-          api.getExchangeConfigs(),
-          api.getSupportedModels(),
-          api.getExchangeAccountState().catch(() => ({ states: {} })),
-        ])
-      setAllModels(modelConfigs)
-      setAllExchanges(exchangeConfigs)
-      setExchangeAccountStates(accountStateResponse.states || {})
-      setSupportedModels(models)
+      const response = await api.getExchangeAccountState()
+      setExchangeAccountStates(response.states || {})
+    } catch {
+      setExchangeAccountStates({})
+      setAccountStateError(
+        'Account verification could not finish. Your connection is saved. Retry the check below.'
+      )
     } finally {
       setIsExchangeAccountStatesLoading(false)
     }
   }
 
-  // Toggle wallet address visibility for a trader
-  const toggleTraderAddressVisibility = (traderId: string) => {
-    setVisibleTraderAddresses((prev) => {
-      const next = new Set(prev)
-      if (next.has(traderId)) {
-        next.delete(traderId)
-      } else {
-        next.add(traderId)
-      }
-      return next
-    })
+  const loadConfigs = async () => {
+    setConfigsLoading(true)
+    setConfigError('')
+    if (!user || !token) {
+      const models = await api.getSupportedModels()
+      setSupportedModels(models)
+      setConfigsLoading(false)
+      return
+    }
+
+    setIsExchangeAccountStatesLoading(true)
+    try {
+      const [modelConfigs, exchangeConfigs, models] = await Promise.all([
+        api.getModelConfigs(),
+        api.getExchangeConfigs(),
+        api.getSupportedModels(),
+        refreshAccountStates(),
+      ])
+      setAllModels(modelConfigs)
+      setAllExchanges(exchangeConfigs)
+      setSupportedModels(models)
+    } catch (error) {
+      setConfigError(
+        'Connections could not be loaded. Saved credentials have not been changed.'
+      )
+      throw error
+    } finally {
+      setConfigsLoading(false)
+      setIsExchangeAccountStatesLoading(false)
+    }
   }
 
   // Toggle wallet address visibility for an exchange
@@ -124,23 +120,25 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
     }
   }
 
-  const {
-    data: traders,
-    mutate: mutateTraders,
-    isLoading: isTradersLoading,
-  } = useSWR<TraderInfo[]>(user && token ? 'traders' : null, api.getTraders, {
-    refreshInterval: 5000,
-  })
+  const { data: traders, mutate: mutateTraders } = useSWR<TraderInfo[]>(
+    user && token ? 'traders' : null,
+    api.getTraders,
+    {
+      refreshInterval: 5000,
+    }
+  )
 
   useEffect(() => {
-    loadConfigs().catch((error) => {
-      console.error('Failed to load configs:', error)
-    })
+    void loadConfigs().catch(() => {})
   }, [user, token])
 
   const configuredModels =
     allModels?.filter((m) => {
-      return m.enabled || (m.customApiUrl && m.customApiUrl.trim() !== '')
+      return (
+        m.enabled ||
+        m.has_api_key ||
+        (m.customApiUrl && m.customApiUrl.trim() !== '')
+      )
     }) || []
 
   const configuredExchanges =
@@ -151,25 +149,14 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
       if (e.id === 'hyperliquid') {
         return e.hyperliquidWalletAddr && e.hyperliquidWalletAddr.trim() !== ''
       }
-      return e.enabled
-    }) || []
-
-  const enabledModels = allModels?.filter((m) => m.enabled) || []
-  const enabledExchanges =
-    allExchanges?.filter((e) => {
-      if (!e.enabled) return false
-      if (e.id === 'aster') {
-        return (
-          e.asterUser &&
-          e.asterUser.trim() !== '' &&
-          e.asterSigner &&
-          e.asterSigner.trim() !== ''
-        )
-      }
-      if (e.id === 'hyperliquid') {
-        return e.hyperliquidWalletAddr && e.hyperliquidWalletAddr.trim() !== ''
-      }
-      return true
+      return (
+        e.enabled ||
+        e.has_api_key ||
+        e.has_hyperliquid_secret ||
+        e.has_aster_private_key ||
+        e.has_lighter_private_key ||
+        e.has_lighter_api_key_private_key
+      )
     }) || []
 
   const getModelUsageInfo = (modelId: string) => {
@@ -201,142 +188,6 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
 
   const getTradersUsingExchange = (exchangeId: string) => {
     return traders?.filter((tr) => tr.exchange_id === exchangeId) || []
-  }
-
-  const handleCreateTrader = async (data: CreateTraderRequest) => {
-    try {
-      const model = allModels?.find((m) => m.id === data.ai_model_id)
-      const exchange = allExchanges?.find((e) => e.id === data.exchange_id)
-
-      if (!model?.enabled) {
-        toast.error(t('modelNotConfigured', language))
-        return
-      }
-
-      if (!exchange?.enabled) {
-        toast.error(t('exchangeNotConfigured', language))
-        return
-      }
-
-      await api.createTrader(data)
-      toast.success(t('aiTradersToast.created', language))
-      setShowCreateModal(false)
-      await mutateTraders()
-    } catch (error) {
-      console.error('Failed to create trader:', error)
-      toast.error(t('createTraderFailed', language))
-    }
-  }
-
-  const handleEditTrader = async (traderId: string) => {
-    try {
-      const traderConfig = await api.getTraderConfig(traderId)
-      setEditingTrader(traderConfig)
-      setShowEditModal(true)
-    } catch (error) {
-      console.error('Failed to fetch trader config:', error)
-      toast.error(t('getTraderConfigFailed', language))
-    }
-  }
-
-  const handleSaveEditTrader = async (data: CreateTraderRequest) => {
-    if (!editingTrader) return
-
-    try {
-      const model = enabledModels?.find((m) => m.id === data.ai_model_id)
-      const exchange = enabledExchanges?.find((e) => e.id === data.exchange_id)
-
-      if (!model) {
-        toast.error(t('modelConfigNotExist', language))
-        return
-      }
-
-      if (!exchange) {
-        toast.error(t('exchangeConfigNotExist', language))
-        return
-      }
-
-      const request = {
-        name: data.name,
-        ai_model_id: data.ai_model_id,
-        exchange_id: data.exchange_id,
-        strategy_id: data.strategy_id,
-        scan_interval_minutes: data.scan_interval_minutes,
-        is_cross_margin: data.is_cross_margin,
-        show_in_competition: data.show_in_competition,
-      }
-
-      await api.updateTrader(editingTrader.trader_id, request)
-      toast.success(t('aiTradersToast.saved', language))
-      setShowEditModal(false)
-      setEditingTrader(null)
-      await mutateTraders()
-    } catch (error) {
-      console.error('Failed to update trader:', error)
-      toast.error(t('updateTraderFailed', language))
-    }
-  }
-
-  const handleDeleteTrader = async (traderId: string) => {
-    {
-      const ok = await confirmToast(t('confirmDeleteTrader', language))
-      if (!ok) return
-    }
-
-    try {
-      await api.deleteTrader(traderId)
-      toast.success(t('aiTradersToast.deleted', language))
-
-      await mutateTraders()
-    } catch (error) {
-      console.error('Failed to delete trader:', error)
-      toast.error(t('deleteTraderFailed', language))
-    }
-  }
-
-  const handleToggleTrader = async (traderId: string, running: boolean) => {
-    try {
-      if (running) {
-        await api.stopTrader(traderId)
-        toast.success(t('aiTradersToast.stopped', language))
-      } else {
-        await api.startTrader(traderId)
-        toast.success(t('aiTradersToast.started', language))
-      }
-
-      await mutateTraders()
-    } catch (error) {
-      // Launch preflight rejections carry an actionable reason (e.g. "AI fee
-      // wallet is empty") — show it instead of a generic failure toast.
-      if (
-        error instanceof ApiError &&
-        error.errorKey === 'trader.start.preflight_failed'
-      ) {
-        toast.error(error.message)
-        return
-      }
-      toast.error(t('operationFailed', language))
-    }
-  }
-
-  const handleToggleCompetition = async (
-    traderId: string,
-    currentShowInCompetition: boolean
-  ) => {
-    try {
-      const newValue = !currentShowInCompetition
-      await api.toggleCompetition(traderId, newValue)
-      toast.success(
-        newValue
-          ? t('aiTradersToast.showInCompetition', language)
-          : t('aiTradersToast.hideInCompetition', language)
-      )
-
-      await mutateTraders()
-    } catch (error) {
-      console.error('Failed to toggle competition visibility:', error)
-      toast.error(t('operationFailed', language))
-    }
   }
 
   const handleModelClick = (modelId: string) => {
@@ -507,8 +358,10 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
       setShowModelModal(false)
       setEditingModel(null)
     } catch (error) {
-      console.error('Failed to save model config:', error)
       toast.error(t('saveConfigFailed', language))
+      throw new Error(
+        'Could not save the AI connection. Your wallet backup remains valid.'
+      )
     }
   }
 
@@ -616,6 +469,7 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
 
       setShowExchangeModal(false)
       setEditingExchange(null)
+      await refreshAccountStates()
     } catch (error) {
       console.error('Failed to save exchange config:', error)
       toast.error(t('saveConfigFailed', language))
@@ -634,225 +488,143 @@ export function AITradersPage({ onTraderSelect }: AITradersPageProps) {
     setShowExchangeModal(true)
   }
 
-  useEffect(() => {
-    if (!user || !token) return
-
-    const setupTarget = searchParams.get('setup')
-    if (!setupTarget) return
-
-    if (setupTarget === 'marketData') {
-      // The welcome page shows the deposit QR, auto-creates the wallet if
-      // needed, and polls the balance — friendlier than the key-config modal.
-      navigate(ROUTES.welcome)
-    } else {
-      return
-    }
-
-    const nextParams = new URLSearchParams(searchParams)
-    nextParams.delete('setup')
-    setSearchParams(nextParams, { replace: true })
-  }, [
-    allExchanges,
-    allModels,
-    searchParams,
-    setSearchParams,
-    supportedModels,
-    token,
-    user,
-  ])
+  const refreshConfigs = async () => {
+    await Promise.all([loadConfigs(), mutateTraders()])
+  }
 
   return (
-    <DeepVoidBackground className="py-8" disableAnimation>
-      <div className="w-full px-4 md:px-8 space-y-8 animate-fade-in">
-        {/* Header - Terminal Style */}
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-b border-nofx-gold/20 pb-6">
-          <div className="flex items-center gap-4">
-            <div className="relative group">
-              <div className="absolute -inset-1 bg-transparent rounded-xl opacity-0 group-hover:opacity-100 transition duration-500"></div>
-              <div className="w-12 h-12 md:w-14 md:h-14 rounded-xl flex items-center justify-center bg-nofx-bg-lighter border border-nofx-gold/30 text-nofx-gold relative z-10">
-                <Bot className="w-6 h-6 md:w-7 md:h-7" />
-              </div>
-            </div>
-            <div>
-              <h1 className="text-2xl md:text-3xl font-bold font-mono tracking-tight text-nofx-text flex items-center gap-3 uppercase">
-                {t('aiTraders', language)}
-                <span className="text-xs font-mono font-normal px-2 py-0.5 rounded bg-nofx-gold/10 text-nofx-gold border border-nofx-gold/20 tracking-wider">
-                  {traders?.length || 0} ACTIVE_NODES
-                </span>
-              </h1>
-              <p className="text-xs font-mono text-nofx-text-muted uppercase tracking-widest mt-1 ml-1 flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-nofx-success animate-pulse"></span>
-                SYSTEM_READY
-              </p>
-            </div>
-          </div>
-
-          <div className="flex gap-2 w-full md:w-auto overflow-x-auto pb-1 md:pb-0 hide-scrollbar">
-            <button
-              onClick={handleAddModel}
-              className="px-4 py-2 rounded text-xs font-mono uppercase tracking-wider transition-all border border-nofx-gold/20 bg-nofx-bg-lighter text-nofx-text-muted hover:text-nofx-text hover:border-nofx-gold/40 whitespace-nowrap"
-            >
-              <div className="flex items-center gap-2">
-                <Plus className="w-3 h-3" />
-                <span>MODELS_CONFIG</span>
-              </div>
-            </button>
-
-            <button
-              onClick={handleAddExchange}
-              className="px-4 py-2 rounded text-xs font-mono uppercase tracking-wider transition-all border border-nofx-gold/20 bg-nofx-bg-lighter text-nofx-text-muted hover:text-nofx-text hover:border-nofx-gold/40 whitespace-nowrap"
-            >
-              <div className="flex items-center gap-2">
-                <Plus className="w-3 h-3" />
-                <span>EXCHANGE_KEYS</span>
-              </div>
-            </button>
-
-            {/* TELEGRAM_BOT hidden per Pat (Oct 14): invite-only friends/family
-                dashboard; messaging plugin returns later as WhatsApp. Code kept:
-                TelegramConfigModal + showTelegramModal state retained, button
-                gated off. */}
-            {false && (
-            <button
-              onClick={() => setShowTelegramModal(true)}
-              className="px-4 py-2 rounded text-xs font-mono uppercase tracking-wider transition-all border border-nofx-accent/30 bg-nofx-bg-lighter text-nofx-accent hover:text-nofx-gold hover:border-nofx-accent/50 whitespace-nowrap"
-            >
-              <div className="flex items-center gap-2">
-                <MessageCircle className="w-3 h-3" />
-                <span>TELEGRAM_BOT</span>
-              </div>
-            </button>
-            )}
-
-            <button
-              onClick={() => setShowCreateModal(true)}
-              disabled={
-                configuredModels.length === 0 ||
-                configuredExchanges.length === 0
-              }
-              className="group relative px-6 py-2 rounded text-xs font-bold font-mono uppercase tracking-wider transition-all disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap overflow-hidden bg-nofx-gold text-white hover:bg-nofx-accent"
-            >
-              <span className="relative z-10 flex items-center gap-2">
-                <Plus className="w-4 h-4" />
-                {t('createTrader', language)}
-              </span>
-              <div className="absolute inset-0 bg-white/20 translate-y-full group-hover:translate-y-0 transition-transform duration-300"></div>
-            </button>
-          </div>
+    <div className="config-page">
+      <header className="config-page-heading">
+        <div>
+          <span className="config-eyebrow">YOUR WORKSPACE</span>
+          <h1>Configuration</h1>
+          <p>Connect your AI. Link your accounts. Choose how you trade.</p>
         </div>
+        <button
+          className="config-primary"
+          onClick={() => navigate(ROUTES.planning)}
+        >
+          Go to AI <ArrowUpRight size={15} />
+        </button>
+      </header>
+      <div className="config-layout">
+        <aside className="config-sidebar">
+          <span className="config-nav-label">SETUP</span>
+          <button aria-current="page">
+            <Cable size={17} />
+            <span>
+              Connections<small>AI & trading accounts</small>
+            </span>
+          </button>
+          <span className="config-nav-label">PREFERENCES</span>
+          <button onClick={() => navigate(ROUTES.settings)}>
+            <Settings2 size={17} />
+            <span>
+              Account settings<small>Profile & security</small>
+            </span>
+          </button>
+          <div className="config-sidebar-note">
+            <strong>You’re in control.</strong>
+            <p>AI requires approval for each trade.</p>
+          </div>
+        </aside>
+        <div className="config-main">
+          <div className="config-content-heading">
+            <div>
+              <h2>Your connections</h2>
+              <p>Manage the services you use across AlgoBots.</p>
+            </div>
+            <button
+              className="config-refresh"
+              disabled={configsLoading}
+              onClick={() => {
+                void refreshConfigs().catch(() => {})
+              }}
+            >
+              <RefreshCw size={14} />{' '}
+              {configsLoading ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </div>
+          {configError && (
+            <p className="config-load-error" role="alert">
+              {configError}
+            </p>
+          )}
+          {/* Configuration Status Grid */}
+          {!configError && (
+            <ConfigStatusGrid
+              configuredModels={configuredModels}
+              loading={configsLoading}
+              onAddModel={handleAddModel}
+              onAddExchange={handleAddExchange}
+              configuredExchanges={configuredExchanges}
+              exchangeAccountStates={exchangeAccountStates}
+              accountStateError={accountStateError}
+              onCheckAccounts={() => void refreshAccountStates()}
+              isExchangeAccountStatesLoading={isExchangeAccountStatesLoading}
+              visibleExchangeAddresses={visibleExchangeAddresses}
+              copiedId={copiedId}
+              language={language}
+              getModelUsageInfo={getModelUsageInfo}
+              getExchangeUsageInfo={getExchangeUsageInfo}
+              onModelClick={handleModelClick}
+              onExchangeClick={handleExchangeClick}
+              onToggleExchangeAddress={toggleExchangeAddressVisibility}
+              onCopyAddress={handleCopyAddress}
+            />
+          )}
 
-        {/* Newcomers see the guided launch FIRST — the config grid is detail.
-            Once an autopilot is running, the running bot takes back the top. */}
-
-        {/* Configuration Status Grid */}
-        <ConfigStatusGrid
-          configuredModels={configuredModels}
-          configuredExchanges={configuredExchanges}
-          exchangeAccountStates={exchangeAccountStates}
-          isExchangeAccountStatesLoading={isExchangeAccountStatesLoading}
-          visibleExchangeAddresses={visibleExchangeAddresses}
-          copiedId={copiedId}
-          language={language}
-          getModelUsageInfo={getModelUsageInfo}
-          getExchangeUsageInfo={getExchangeUsageInfo}
-          onModelClick={handleModelClick}
-          onExchangeClick={handleExchangeClick}
-          onToggleExchangeAddress={toggleExchangeAddressVisibility}
-          onCopyAddress={handleCopyAddress}
-        />
-
-
-        {/* Traders List */}
-        <TradersList
-          traders={traders}
-          isLoading={isTradersLoading}
-          allExchanges={allExchanges}
-          configuredModelsCount={configuredModels.length}
-          configuredExchangesCount={configuredExchanges.length}
-          visibleTraderAddresses={visibleTraderAddresses}
-          copiedId={copiedId}
-          language={language}
-          onTraderSelect={onTraderSelect}
-          onNavigate={(path) => navigate(path)}
-          onEditTrader={handleEditTrader}
-          onToggleTrader={handleToggleTrader}
-          onToggleCompetition={handleToggleCompetition}
-          onDeleteTrader={handleDeleteTrader}
-          onToggleTraderAddress={toggleTraderAddressVisibility}
-          onCopyAddress={handleCopyAddress}
-        />
-
-        {/* Create Trader Modal */}
-        {showCreateModal && (
-          <TraderConfigModal
-            isOpen={showCreateModal}
-            isEditMode={false}
-            availableModels={enabledModels}
-            availableExchanges={enabledExchanges}
-            onSave={handleCreateTrader}
-            onClose={() => setShowCreateModal(false)}
-          />
-        )}
-
-        {/* Edit Trader Modal */}
-        {showEditModal && editingTrader && (
-          <TraderConfigModal
-            isOpen={showEditModal}
-            isEditMode={true}
-            traderData={editingTrader}
-            availableModels={enabledModels}
-            availableExchanges={enabledExchanges}
-            onSave={handleSaveEditTrader}
-            onClose={() => {
-              setShowEditModal(false)
-              setEditingTrader(null)
-            }}
-          />
-        )}
-
-        {/* Model Configuration Modal */}
-        {showModelModal && (
-          <ModelConfigModal
-            allModels={supportedModels}
-            configuredModels={allModels}
-            editingModelId={editingModel}
-            initialModelId={initialModelId}
-            onSave={handleSaveModelConfig}
-            onDelete={handleDeleteModelConfig}
-            onClose={() => {
-              setShowModelModal(false)
-              setEditingModel(null)
-              setInitialModelId(null)
-            }}
-            language={language}
-          />
-        )}
-
-        {/* Exchange Configuration Modal */}
-        {showExchangeModal && (
-          <ExchangeConfigModal
-            allExchanges={allExchanges}
-            editingExchangeId={editingExchange}
-            initialExchangeType={initialExchangeType}
-            onSave={handleSaveExchangeConfig}
-            onDelete={handleDeleteExchangeConfig}
-            onClose={() => {
-              setShowExchangeModal(false)
-              setEditingExchange(null)
-              setInitialExchangeType(null)
-            }}
-            language={language}
-          />
-        )}
-
-        {/* Telegram Bot Modal */}
-        {showTelegramModal && (
-          <TelegramConfigModal
-            onClose={() => setShowTelegramModal(false)}
-            language={language}
-          />
-        )}
+          <section className="config-next">
+            <span className="config-eyebrow">WHAT’S NEXT?</span>
+            <h3>From connections to your first trade.</h3>
+            <div>
+              <button onClick={() => navigate(ROUTES.planning)}>
+                <span>
+                  <strong>Explore with the AI</strong>
+                  <small>
+                    Build plans with AI. Review and approve each trade yourself.
+                  </small>
+                </span>
+                <ArrowUpRight size={18} />
+              </button>
+            </div>
+          </section>
+        </div>
       </div>
-    </DeepVoidBackground>
+      {/* Model Configuration Modal */}
+      {showModelModal && (
+        <ModelConfigModal
+          allModels={supportedModels}
+          configuredModels={allModels}
+          editingModelId={editingModel}
+          initialModelId={initialModelId}
+          onSave={handleSaveModelConfig}
+          onDelete={handleDeleteModelConfig}
+          onClose={() => {
+            setShowModelModal(false)
+            setEditingModel(null)
+            setInitialModelId(null)
+          }}
+          language={language}
+        />
+      )}
+
+      {/* Exchange Configuration Modal */}
+      {showExchangeModal && (
+        <ExchangeConfigModal
+          allExchanges={allExchanges}
+          editingExchangeId={editingExchange}
+          initialExchangeType={initialExchangeType}
+          onSave={handleSaveExchangeConfig}
+          onDelete={handleDeleteExchangeConfig}
+          onClose={() => {
+            setShowExchangeModal(false)
+            setEditingExchange(null)
+            setInitialExchangeType(null)
+          }}
+          language={language}
+        />
+      )}
+    </div>
   )
 }

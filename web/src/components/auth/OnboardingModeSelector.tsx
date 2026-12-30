@@ -11,7 +11,7 @@ export function OnboardingModeSelector({
   mode,
   onChange,
 }: OnboardingModeSelectorProps) {
-  const isZh = (language as string) === 'zh'
+  const isZh = language === 'zh'
 
   const options: Array<{
     id: UserMode
@@ -24,8 +24,8 @@ export function OnboardingModeSelector({
       title: isZh ? 'Beginner Mode' : 'Beginner Mode',
       badge: isZh ? 'Recommended' : 'Recommended',
       description: isZh
-        ? 'Start with subscription AI and connected Binance, Polymarket, and IBKR data.'
-        : 'Start with subscription AI and connected Binance, Polymarket, and IBKR data.',
+        ? 'Generate a Base wallet automatically and start with Claw402 + GLM by default.'
+        : 'Generate a Base wallet automatically and start with Claw402 + GLM by default.',
     },
     {
       id: 'advanced',
@@ -52,7 +52,7 @@ export function OnboardingModeSelector({
               className={`w-full rounded-xl border px-4 py-3 text-left transition-all ${
                 selected
                   ? 'border-nofx-gold/60 bg-nofx-gold/10'
-                  : 'border-[rgba(26,24,19,0.14)] bg-nofx-bg-lighter hover:border-nofx-gold/40'
+                  : 'border-[rgba(25,36,52,0.14)] bg-nofx-bg-lighter hover:border-nofx-gold/40'
               }`}
             >
               <div className="flex items-center gap-2 text-sm font-semibold text-nofx-text">

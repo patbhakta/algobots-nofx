@@ -1,19 +1,13 @@
-import React, { useState, useEffect } from 'react'
-import { QRCodeSVG } from 'qrcode.react'
+import React, { useState, useEffect, useRef } from 'react'
 import { Trash2, Brain, ExternalLink } from 'lucide-react'
 import type { AIModel } from '../../types'
 import type { Language } from '../../i18n/translations'
 import { t } from '../../i18n/translations'
-import { getModelIcon, getModelColor } from '../common/ModelIcons'
-import { AI_PROVIDER_API_URL, AI_PROVIDER_ID } from '../../lib/ai-provider'
+import { getModelIcon } from '../common/ModelIcons'
 import { ModelStepIndicator } from './ModelStepIndicator'
 import { ModelCard } from './ModelCard'
-import {
-  MARKET_DATA_MODELS,
-  DEFAULT_MARKET_DATA_MODEL,
-  AI_PROVIDER_CONFIG,
-  getShortName,
-} from './model-constants'
+import { Claw402ConfigForm } from './Claw402ConfigForm'
+import { AI_PROVIDER_CONFIG, getShortName } from './model-constants'
 
 interface ModelConfigModalProps {
   allModels: AIModel[]
@@ -25,7 +19,7 @@ interface ModelConfigModalProps {
     apiKey: string,
     baseUrl?: string,
     modelName?: string
-  ) => void
+  ) => void | Promise<void>
   onDelete: (modelId: string) => void
   onClose: () => void
   language: Language
@@ -41,12 +35,16 @@ export function ModelConfigModal({
   onClose,
   language,
 }: ModelConfigModalProps) {
-  const [currentStep, setCurrentStep] = useState(
-    editingModelId || initialModelId ? 1 : 0
-  )
-  const [selectedModelId, setSelectedModelId] = useState(
-    editingModelId || initialModelId || ''
-  )
+  const defaultModelId =
+    editingModelId ||
+    initialModelId ||
+    allModels.find((model) => model.provider === 'claw402')?.id ||
+    ''
+  const [currentStep, setCurrentStep] = useState(defaultModelId ? 1 : 0)
+  const [selectedModelId, setSelectedModelId] = useState(defaultModelId)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const savePending = useRef(false)
   const [apiKey, setApiKey] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
   const [modelName, setModelName] = useState('')
@@ -54,32 +52,38 @@ export function ModelConfigModal({
   // The configured entry carries the saved details (wallet address, custom
   // model name, has_api_key); the template from supportedModels only describes
   // the provider. When editing, the configured entry must win — both can share
-  // the same id (e.g. "marketData").
+  // the same id (e.g. "claw402").
   const configuredModel = configuredModels?.find(
-    (m) => m.id === selectedModelId
+    (m) =>
+      m.id === selectedModelId ||
+      (m.provider === 'claw402' && selectedModelId === 'claw402')
   )
   const templateModel = allModels?.find((m) => m.id === selectedModelId)
-  const selectedModel = editingModelId
-    ? configuredModel || templateModel
-    : templateModel || configuredModel
+  const selectedModel = configuredModel || templateModel
   const hasExistingKey = Boolean(
     configuredModel?.has_api_key || configuredModel?.apiKey
   )
 
   useEffect(() => {
-    if (editingModelId && selectedModel) {
+    if (selectedModel && (editingModelId || hasExistingKey)) {
       setApiKey(selectedModel.apiKey || '')
       setBaseUrl(selectedModel.customApiUrl || '')
       setModelName(selectedModel.customModelName || '')
     }
-  }, [editingModelId, selectedModel])
+  }, [editingModelId, selectedModel, hasExistingKey])
 
   const handleSelectModel = (modelId: string) => {
+    setApiKey('')
+    setBaseUrl('')
+    setModelName('')
     setSelectedModelId(modelId)
     setCurrentStep(1)
   }
 
   const handleBack = () => {
+    setApiKey('')
+    setBaseUrl('')
+    setModelName('')
     if (editingModelId) {
       onClose()
     } else {
@@ -88,18 +92,28 @@ export function ModelConfigModal({
     }
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!selectedModelId) return
-    // Editing with a stored key: an empty key means "keep the existing one"
-    // (the backend preserves the stored key when api_key is empty).
-    if (!apiKey.trim() && !(editingModelId && hasExistingKey)) return
-    onSave(
-      selectedModelId,
-      apiKey.trim(),
-      baseUrl.trim() || undefined,
-      modelName.trim() || undefined
-    )
+    if (savePending.current || !selectedModelId) return
+    if (!apiKey.trim() && !hasExistingKey) return
+    savePending.current = true
+    setSaving(true)
+    setSaveError('')
+    try {
+      await onSave(
+        configuredModel?.id || selectedModelId,
+        apiKey.trim(),
+        baseUrl.trim() || undefined,
+        modelName.trim() || undefined
+      )
+    } catch {
+      setSaveError(
+        'Could not save this AI connection. Check your settings and try again.'
+      )
+    } finally {
+      savePending.current = false
+      setSaving(false)
+    }
   }
 
   const availableModels = allModels || []
@@ -110,129 +124,144 @@ export function ModelConfigModal({
   ]
 
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4 overflow-y-auto backdrop-blur-sm">
+    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4 overflow-y-auto backdrop-blur-xs">
       <div
-        className="rounded-2xl w-full max-w-[52rem] relative my-8 shadow-2xl bg-nofx-bg-lighter"
+        className="rounded-2xl w-full max-w-208 relative my-8 shadow-2xl bg-nofx-bg-lighter"
         style={{
           maxHeight: 'calc(100vh - 4rem)',
         }}
       >
-        {/* Header */}
-        <div className="flex items-center justify-between p-6 pb-2">
-          <div className="flex items-center gap-3">
-            {currentStep > 0 && !editingModelId && (
-              <button
-                type="button"
-                onClick={handleBack}
-                className="p-2 rounded-lg hover:bg-nofx-bg-deeper transition-colors"
-              >
-                <svg
-                  className="w-5 h-5"
-                  style={{ color: '#8A8478' }}
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
+        <fieldset disabled={saving} className="min-w-0 border-0 p-0 m-0">
+          {saving && (
+            <p role="status" className="px-6 pt-4 text-sm">
+              Saving AI connection…
+            </p>
+          )}
+          {saveError && (
+            <p role="alert" className="px-6 pt-4 text-sm text-red-600">
+              {saveError}
+            </p>
+          )}
+          {/* Header */}
+          <div className="flex items-center justify-between p-6 pb-2">
+            <div className="flex items-center gap-3">
+              {currentStep > 0 && !editingModelId && (
+                <button
+                  type="button"
+                  onClick={handleBack}
+                  className="p-2 rounded-lg hover:bg-nofx-bg-deeper transition-colors"
                 >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M15 19l-7-7 7-7"
-                  />
-                </svg>
-              </button>
-            )}
-            <h3 className="text-xl font-bold" style={{ color: '#1A1813' }}>
-              {editingModelId
-                ? t('editAIModel', language)
-                : t('addAIModel', language)}
-            </h3>
-          </div>
-          <div className="flex items-center gap-2">
-            {editingModelId && (
+                  <svg
+                    className="w-5 h-5"
+                    style={{ color: '#707e92' }}
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M15 19l-7-7 7-7"
+                    />
+                  </svg>
+                </button>
+              )}
+              <h3 className="text-xl font-bold" style={{ color: '#1A1813' }}>
+                {editingModelId
+                  ? t('editAIModel', language)
+                  : t('addAIModel', language)}
+              </h3>
+            </div>
+            <div className="flex items-center gap-2">
+              {editingModelId && (
+                <button
+                  type="button"
+                  onClick={() => onDelete(editingModelId)}
+                  className="p-2 rounded-lg hover:bg-nofx-danger/20 transition-colors"
+                  style={{ color: '#D6433A' }}
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => onDelete(editingModelId)}
-                className="p-2 rounded-lg hover:bg-nofx-danger/20 transition-colors"
-                style={{ color: '#D6433A' }}
+                onClick={onClose}
+                aria-label="Close AI setup"
+                className="p-2 rounded-lg hover:bg-nofx-bg-deeper transition-colors"
+                style={{ color: '#707e92' }}
               >
-                <Trash2 className="w-4 h-4" />
+                ✕
               </button>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-2 rounded-lg hover:bg-nofx-bg-deeper transition-colors"
-              style={{ color: '#8A8478' }}
-            >
-              ✕
-            </button>
+            </div>
           </div>
-        </div>
 
-        {/* Step Indicator */}
-        {!editingModelId && (
-          <div className="px-6">
-            <ModelStepIndicator currentStep={currentStep} labels={stepLabels} />
-          </div>
-        )}
-
-        {/* Content */}
-        <div
-          className="px-6 pb-6 overflow-y-auto"
-          style={{ maxHeight: 'calc(100vh - 16rem)' }}
-        >
-          {/* Step 0: Select Model */}
-          {currentStep === 0 && !editingModelId && (
-            <ModelSelectionStep
-              availableModels={availableModels}
-              configuredIds={configuredIds}
-              selectedModelId={selectedModelId}
-              onSelectModel={handleSelectModel}
-              language={language}
-            />
+          {/* Step Indicator */}
+          {!editingModelId && selectedModel?.provider !== 'claw402' && (
+            <div className="px-6">
+              <ModelStepIndicator
+                currentStep={currentStep}
+                labels={stepLabels}
+              />
+            </div>
           )}
 
-          {/* Step 1: Configure — Market Data Dedicated UI */}
-          {(currentStep === 1 || editingModelId) &&
-            selectedModel &&
-            (selectedModel.provider === AI_PROVIDER_ID ||
-              selectedModel.id === AI_PROVIDER_ID) && (
-              <MarketDataConfigForm
-                apiKey={apiKey}
-                modelName={modelName}
-                editingModelId={editingModelId}
-                hasExistingKey={hasExistingKey}
-                initialWalletAddress={selectedModel.walletAddress}
-                initialBalanceUsdc={selectedModel.balanceUsdc}
-                onApiKeyChange={setApiKey}
-                onModelNameChange={setModelName}
-                onBack={handleBack}
-                onSubmit={handleSubmit}
+          {/* Content */}
+          <div
+            className="px-6 pb-6 overflow-y-auto"
+            style={{ maxHeight: 'calc(100vh - 16rem)' }}
+          >
+            {/* Step 0: Select Model */}
+            {currentStep === 0 && !editingModelId && (
+              <ModelSelectionStep
+                availableModels={availableModels}
+                configuredIds={configuredIds}
+                selectedModelId={selectedModelId}
+                onSelectModel={handleSelectModel}
                 language={language}
               />
             )}
 
-          {/* Step 1: Configure — Standard Providers (non-marketData) */}
-          {(currentStep === 1 || editingModelId) &&
-            selectedModel &&
-            selectedModel.provider !== AI_PROVIDER_ID &&
-            selectedModel.id !== AI_PROVIDER_ID && (
-              <StandardProviderConfigForm
-                selectedModel={selectedModel}
-                apiKey={apiKey}
-                baseUrl={baseUrl}
-                modelName={modelName}
-                editingModelId={editingModelId}
-                onApiKeyChange={setApiKey}
-                onBaseUrlChange={setBaseUrl}
-                onModelNameChange={setModelName}
-                onBack={handleBack}
-                onSubmit={handleSubmit}
-                language={language}
-              />
-            )}
-        </div>
+            {/* Step 1: Configure — Claw402 Dedicated UI */}
+            {(currentStep === 1 || editingModelId) &&
+              selectedModel &&
+              (selectedModel.provider === 'claw402' ||
+                selectedModel.id === 'claw402') && (
+                <Claw402ConfigForm
+                  apiKey={apiKey}
+                  modelName={modelName}
+                  editingModelId={editingModelId}
+                  hasExistingKey={hasExistingKey}
+                  walletModelID={configuredModel?.id}
+                  initialWalletAddress={selectedModel.walletAddress}
+                  onApiKeyChange={setApiKey}
+                  onModelNameChange={setModelName}
+                  onBack={handleBack}
+                  onSubmit={handleSubmit}
+                />
+              )}
+
+            {/* Step 1: Configure — Standard Providers (non-claw402) */}
+            {(currentStep === 1 || editingModelId) &&
+              selectedModel &&
+              selectedModel.provider !== 'claw402' &&
+              selectedModel.id !== 'claw402' && (
+                <StandardProviderConfigForm
+                  selectedModel={selectedModel}
+                  apiKey={apiKey}
+                  baseUrl={baseUrl}
+                  modelName={modelName}
+                  editingModelId={editingModelId}
+                  onApiKeyChange={setApiKey}
+                  onBaseUrlChange={setBaseUrl}
+                  onModelNameChange={setModelName}
+                  onBack={handleBack}
+                  onSubmit={handleSubmit}
+                  language={language}
+                />
+              )}
+          </div>
+        </fieldset>
       </div>
     </div>
   )
@@ -259,61 +288,53 @@ function ModelSelectionStep({
         {t('modelConfig.chooseProvider', language)}
       </div>
 
-      {/* Market Data Featured Card */}
-      {availableModels.some((m) => m.provider === AI_PROVIDER_ID) && (
+      {/* Claw402 Featured Card */}
+      {availableModels.some((m) => m.provider === 'claw402') && (
         <button
           type="button"
           onClick={() => {
-            const claw = availableModels.find(
-              (m) => m.provider === AI_PROVIDER_ID
-            )
+            const claw = availableModels.find((m) => m.provider === 'claw402')
             if (claw) onSelectModel(claw.id)
           }}
           className="w-full p-5 rounded-xl text-left transition-all hover:scale-[1.01]"
           style={{
-            background: 'rgba(224, 72, 59, 0.10)',
-            border: '1.5px solid rgba(224, 72, 59, 0.4)',
+            background: 'rgba(41,91,232, 0.10)',
+            border: '1.5px solid rgba(41,91,232, 0.4)',
           }}
         >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl flex items-center justify-center overflow-hidden">
-                <img
-                  src="/icons/algobots.svg"
-                  alt="Market Data"
-                  width={40}
-                  height={40}
-                />
+                {getModelIcon('claw402', { width: 40, height: 40 })}
               </div>
               <div>
                 <div
                   className="font-bold text-base"
                   style={{ color: '#1A1813' }}
                 >
-                  Market Data
+                  Claw402
                   <a
-                    href={AI_PROVIDER_API_URL}
+                    href="https://claw402.ai"
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={(e) => e.stopPropagation()}
-                    className="ml-1.5 text-[10px] font-normal px-1.5 py-0.5 rounded"
+                    className="ml-1.5 text-[10px] font-normal px-1.5 py-0.5 rounded-sm"
                     style={{
-                      color: '#E0483B',
-                      background: 'rgba(224, 72, 59, 0.1)',
+                      color: '#295be8',
+                      background: 'rgba(41,91,232, 0.1)',
                     }}
                   >
                     ↗ claw402.ai
                   </a>
                 </div>
-                <div className="text-xs mt-0.5" style={{ color: '#8A8478' }}>
+                <div className="text-xs mt-0.5" style={{ color: '#707e92' }}>
                   {t('modelConfig.payPerCall', language)}
                 </div>
               </div>
             </div>
             <div className="flex items-center gap-2">
               {configuredIds.has(
-                availableModels.find((m) => m.provider === AI_PROVIDER_ID)
-                  ?.id || ''
+                availableModels.find((m) => m.provider === 'claw402')?.id || ''
               ) && (
                 <div
                   className="w-2 h-2 rounded-full"
@@ -323,7 +344,7 @@ function ModelSelectionStep({
               <div
                 className="px-3 py-1.5 rounded-full text-xs font-bold"
                 style={{
-                  background: '#E0483B',
+                  background: '#295be8',
                   color: '#fff',
                 }}
               >
@@ -350,8 +371,7 @@ function ModelSelectionStep({
         {availableModels
           .filter(
             (m) =>
-              !m.provider?.startsWith('blockrun') &&
-              m.provider !== AI_PROVIDER_ID
+              !m.provider?.startsWith('blockrun') && m.provider !== 'claw402'
           )
           .map((model) => (
             <ModelCard
@@ -363,802 +383,10 @@ function ModelSelectionStep({
             />
           ))}
       </div>
-      <div className="text-xs text-center pt-2" style={{ color: '#8A8478' }}>
+      <div className="text-xs text-center pt-2" style={{ color: '#707e92' }}>
         {t('modelConfig.modelsConfigured', language)}
       </div>
     </div>
-  )
-}
-
-function MarketDataConfigForm({
-  apiKey,
-  modelName,
-  editingModelId,
-  hasExistingKey,
-  initialWalletAddress,
-  initialBalanceUsdc,
-  onApiKeyChange,
-  onModelNameChange,
-  onBack,
-  onSubmit,
-  language,
-}: {
-  apiKey: string
-  modelName: string
-  editingModelId: string | null
-  hasExistingKey?: boolean
-  initialWalletAddress?: string
-  initialBalanceUsdc?: string
-  onApiKeyChange: (value: string) => void
-  onModelNameChange: (value: string) => void
-  onBack: () => void
-  onSubmit: (e: React.FormEvent) => void
-  language: Language
-}) {
-  const [walletAddress, setWalletAddress] = useState(initialWalletAddress || '')
-  const [copiedAddr, setCopiedAddr] = useState(false)
-  const [showDeposit, setShowDeposit] = useState(Boolean(initialWalletAddress))
-  const [showNewWalletBackup, setShowNewWalletBackup] = useState(false)
-  const [newWalletKey, setNewWalletKey] = useState('')
-  const [usdcBalance, setUsdcBalance] = useState<string | null>(
-    initialBalanceUsdc || null
-  )
-  const [keyError, setKeyError] = useState('')
-  const [validating, setValidating] = useState(false)
-  const [marketDataStatus, setMarketDataStatus] = useState<string | null>(null)
-  const [testResult, setTestResult] = useState<{
-    status: string
-    message: string
-  } | null>(null)
-  const [testing, setTesting] = useState(false)
-
-  // Client-side validation helper
-  const getClientError = (key: string): string => {
-    if (!key) return ''
-    if (!key.startsWith('0x'))
-      return t('modelConfig.invalidKeyPrefix', language)
-    if (key.length !== 66)
-      return `${t('modelConfig.invalidKeyLength', language)} ${key.length}`
-    if (!/^0x[0-9a-fA-F]{64}$/.test(key))
-      return t('modelConfig.invalidKeyChars', language)
-    return ''
-  }
-
-  const isKeyValid =
-    apiKey.length === 66 &&
-    apiKey.startsWith('0x') &&
-    /^0x[0-9a-fA-F]{64}$/.test(apiKey)
-
-  // Editing with a stored key: allow saving (e.g. switching model) without
-  // re-entering the private key, as long as the field is left blank.
-  const canSubmit =
-    isKeyValid ||
-    (Boolean(editingModelId) && Boolean(hasExistingKey) && !apiKey)
-
-  // Truncate address for display
-
-  // Debounced validation when apiKey changes
-  useEffect(() => {
-    setMarketDataStatus(null)
-    setTestResult(null)
-
-    const clientErr = getClientError(apiKey)
-    setKeyError(clientErr)
-
-    if (!apiKey) {
-      setWalletAddress(initialWalletAddress || '')
-      setUsdcBalance(initialBalanceUsdc || null)
-      setShowDeposit(Boolean(initialWalletAddress))
-      setValidating(false)
-      return
-    }
-
-    setWalletAddress('')
-    setUsdcBalance(null)
-
-    if (clientErr || !apiKey) {
-      setValidating(false)
-      return
-    }
-
-    setValidating(true)
-    const timer = setTimeout(async () => {
-      try {
-        const res = await fetch('/api/wallet/validate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ private_key: apiKey }),
-        })
-        const data = await res.json()
-        if (data.valid) {
-          setWalletAddress(data.address || '')
-          setUsdcBalance(data.balance_usdc || '0.00')
-          setMarketDataStatus(data.claw402_status || 'unknown')
-          setKeyError('')
-        } else {
-          setKeyError(data.error || 'Invalid key')
-        }
-      } catch {
-        setKeyError('Validation request failed')
-      } finally {
-        setValidating(false)
-      }
-    }, 500)
-
-    return () => clearTimeout(timer)
-  }, [apiKey, initialBalanceUsdc, initialWalletAddress, language])
-
-  const handleTestConnection = async () => {
-    setTesting(true)
-    setTestResult(null)
-    try {
-      const res = await fetch('/api/wallet/validate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ private_key: apiKey }),
-      })
-      const data = await res.json()
-      if (data.valid) {
-        setWalletAddress(data.address || '')
-        setUsdcBalance(data.balance_usdc || '0.00')
-        setMarketDataStatus(data.claw402_status || 'unknown')
-        if (parseFloat(data.balance_usdc || '0') === 0) setShowDeposit(true)
-        setTestResult({
-          status: data.claw402_status === 'ok' ? 'ok' : 'error',
-          message:
-            data.claw402_status === 'ok'
-              ? t('modelConfig.marketDataConnected', language)
-              : t('modelConfig.marketDataUnreachable', language),
-        })
-      } else {
-        setTestResult({ status: 'error', message: data.error || 'Invalid key' })
-      }
-    } catch {
-      setTestResult({
-        status: 'error',
-        message: t('modelConfig.marketDataUnreachable', language),
-      })
-    } finally {
-      setTesting(false)
-    }
-  }
-
-  const balanceNum = usdcBalance ? parseFloat(usdcBalance) : 0
-
-  return (
-    <form onSubmit={onSubmit} className="space-y-5">
-      {/* Market Data Hero Header */}
-      <div
-        className="p-5 rounded-xl text-center"
-        style={{
-          background: 'rgba(224, 72, 59, 0.08)',
-          border: '1px solid rgba(224, 72, 59, 0.3)',
-        }}
-      >
-        <div className="w-14 h-14 mx-auto rounded-2xl flex items-center justify-center mb-3 overflow-hidden">
-          <img
-            src="/icons/algobots.svg"
-            alt="Market Data"
-            width={56}
-            height={56}
-          />
-        </div>
-        <a
-          href={AI_PROVIDER_API_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-lg font-bold inline-flex items-center gap-1.5 hover:underline"
-          style={{ color: '#1A1813' }}
-        >
-          Market Data{' '}
-          <span className="text-xs font-normal" style={{ color: '#E0483B' }}>
-            ↗
-          </span>
-        </a>
-        <div className="text-sm mt-1" style={{ color: '#8A8478' }}>
-          {t('modelConfig.allModelsClaw', language)}
-        </div>
-        <div className="flex items-center justify-center gap-3 mt-3 flex-wrap">
-          {['GPT', 'Claude', 'DeepSeek', 'GLM'].map((name) => (
-            <span
-              key={name}
-              className="text-[11px] px-2 py-0.5 rounded-full"
-              style={{
-                background: 'rgba(26,24,19,0.06)',
-                color: '#8A8478',
-              }}
-            >
-              {name}
-            </span>
-          ))}
-        </div>
-      </div>
-
-      {/* Step 1: Select AI Model */}
-      <div className="space-y-3">
-        <label
-          className="flex items-center gap-2 text-sm font-semibold"
-          style={{ color: '#1A1813' }}
-        >
-          <Brain className="w-4 h-4" style={{ color: '#E0483B' }} />
-          {t('modelConfig.selectAiModel', language)}
-        </label>
-        <div className="text-xs mb-2" style={{ color: '#8A8478' }}>
-          {t('modelConfig.allModelsUnified', language)}
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          {MARKET_DATA_MODELS.map((m) => {
-            const isSelected = (modelName || DEFAULT_MARKET_DATA_MODEL) === m.id
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => onModelNameChange(m.id)}
-                className="flex items-start gap-2 px-3 py-2.5 rounded-xl text-left transition-all hover:scale-[1.02]"
-                style={{
-                  background: isSelected
-                    ? 'rgba(224, 72, 59, 0.12)'
-                    : '#F1ECE2',
-                  border: isSelected
-                    ? '1.5px solid #E0483B'
-                    : '1px solid rgba(26,24,19,0.14)',
-                }}
-              >
-                <div
-                  className="w-7 h-7 mt-0.5 rounded-lg flex items-center justify-center shrink-0"
-                  style={{
-                    background: '#fff',
-                    border: '1px solid rgba(26,24,19,0.10)',
-                  }}
-                >
-                  {getModelIcon(m.brand, { width: 18, height: 18 }) || (
-                    <span
-                      className="text-xs font-bold"
-                      style={{ color: getModelColor(m.brand) }}
-                    >
-                      {m.provider[0]}
-                    </span>
-                  )}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <div
-                      className="text-xs font-semibold truncate"
-                      style={{ color: isSelected ? '#E0483B' : '#1A1813' }}
-                    >
-                      {m.name}
-                    </div>
-                    {m.isNew ? (
-                      <span
-                        className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em]"
-                        style={{
-                          color: '#2E8B57',
-                          background: 'rgba(46, 139, 87, 0.12)',
-                          border: '1px solid rgba(46, 139, 87, 0.22)',
-                        }}
-                      >
-                        NEW
-                      </span>
-                    ) : null}
-                  </div>
-                  <div
-                    className="text-[10px] truncate"
-                    style={{ color: '#8A8478' }}
-                  >
-                    {m.provider} · {m.desc}
-                  </div>
-                  <div
-                    className="text-[10px] font-medium"
-                    style={{ color: '#2E8B57' }}
-                  >
-                    ${m.priceIn} in · ${m.priceOut} out /1M tok
-                  </div>
-                </div>
-                {isSelected && (
-                  <span
-                    className="text-[10px] mt-1"
-                    style={{ color: '#E0483B' }}
-                  >
-                    ✓
-                  </span>
-                )}
-              </button>
-            )
-          })}
-        </div>
-      </div>
-
-      {/* Step 2: Wallet Setup */}
-      <div className="space-y-3">
-        <label
-          className="flex items-center gap-2 text-sm font-semibold"
-          style={{ color: '#1A1813' }}
-        >
-          <svg
-            className="w-4 h-4"
-            style={{ color: '#E0483B' }}
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"
-            />
-          </svg>
-          {t('modelConfig.setupWallet', language)}
-        </label>
-
-        <div
-          className="p-3 rounded-xl"
-          style={{
-            background: 'rgba(224, 72, 59, 0.06)',
-            border: '1px solid rgba(224, 72, 59, 0.15)',
-          }}
-        >
-          <div className="text-xs mb-2" style={{ color: '#8A8478' }}>
-            {t('modelConfig.walletInfo', language)}
-          </div>
-          <div className="text-xs space-y-1" style={{ color: '#8A8478' }}>
-            <div className="flex items-center gap-1.5">
-              <span style={{ color: '#2E8B57' }}>•</span>
-              {t('modelConfig.exportKey', language)}
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span style={{ color: '#2E8B57' }}>•</span>
-              {t('modelConfig.dedicatedWallet', language)}
-            </div>
-          </div>
-        </div>
-
-        <div className="space-y-1.5">
-          <div className="text-xs font-medium" style={{ color: '#8A8478' }}>
-            {t('modelConfig.walletPrivateKey', language)}
-          </div>
-          <div className="flex gap-2">
-            <input
-              type="password"
-              value={apiKey}
-              onChange={(e) => onApiKeyChange(e.target.value)}
-              placeholder="0x..."
-              className="flex-1 px-4 py-3 rounded-xl font-mono text-sm"
-              style={{
-                background: '#F1ECE2',
-                border: keyError
-                  ? '1px solid #D6433A'
-                  : walletAddress
-                    ? '1px solid #2E8B57'
-                    : '1px solid rgba(26,24,19,0.14)',
-                color: '#1A1813',
-              }}
-              required={!walletAddress}
-            />
-            {!apiKey && !walletAddress && (
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    const res = await fetch('/api/wallet/generate', {
-                      method: 'POST',
-                    })
-                    const data = await res.json()
-                    if (data.private_key) {
-                      onApiKeyChange(data.private_key)
-                      setShowNewWalletBackup(true)
-                      setNewWalletKey(data.private_key)
-                    }
-                  } catch {
-                    /* ignore */
-                  }
-                }}
-                className="shrink-0 px-3 py-3 rounded-xl text-xs font-semibold transition-all hover:scale-[1.02]"
-                style={{
-                  background: '#E0483B',
-                  color: '#fff',
-                  border: 'none',
-                  cursor: 'pointer',
-                }}
-              >
-                {'🔑 Create Wallet'}
-              </button>
-            )}
-          </div>
-
-          {/* New wallet backup warning */}
-          {showNewWalletBackup && newWalletKey && (
-            <div
-              className="p-3 rounded-xl"
-              style={{
-                background: 'rgba(214, 67, 58, 0.08)',
-                border: '1px solid rgba(214, 67, 58, 0.3)',
-              }}
-            >
-              <div
-                className="text-xs font-bold mb-2"
-                style={{ color: '#D6433A' }}
-              >
-                🚨{' '}
-                {(language as string) === 'zh'
-                  ? 'Important: Backup your private key NOW!'
-                  : 'Important: Backup your private key NOW!'}
-              </div>
-              <div className="text-[11px] mb-2" style={{ color: '#D6433A' }}>
-                {(language as string) === 'zh'
-                  ? 'This is your wallet private key. If lost, it cannot be recovered and all assets will be permanently lost. Copy and save it securely.'
-                  : 'This is your wallet private key. If lost, it cannot be recovered and all assets will be permanently lost. Copy and save it securely.'}
-              </div>
-              <div className="flex items-center gap-2 mb-2">
-                <code
-                  className="text-[10px] font-mono break-all select-all flex-1 p-2 rounded"
-                  style={{ background: '#F1ECE2', color: '#D6433A' }}
-                >
-                  {newWalletKey}
-                </code>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText(newWalletKey)
-                    setCopiedAddr(true)
-                    setTimeout(() => setCopiedAddr(false), 2000)
-                  }}
-                  className="shrink-0 text-[10px] px-2 py-1 rounded"
-                  style={{
-                    background: 'rgba(214,67,58,0.15)',
-                    color: '#D6433A',
-                    border: 'none',
-                    cursor: 'pointer',
-                  }}
-                >
-                  {copiedAddr ? '✅ Copied' : '📋 Copy Key'}
-                </button>
-              </div>
-              <div
-                className="text-[10px] space-y-1"
-                style={{ color: '#8A8478' }}
-              >
-                <div>
-                  ✅{' '}
-                  {(language as string) === 'zh'
-                    ? 'Save to a password manager (1Password / Bitwarden)'
-                    : 'Save to a password manager (1Password / Bitwarden)'}
-                </div>
-                <div>
-                  ✅{' '}
-                  {(language as string) === 'zh'
-                    ? 'Or write it down and store it safely'
-                    : 'Or write it down and store it safely'}
-                </div>
-                <div>
-                  ❌{' '}
-                  {(language as string) === 'zh'
-                    ? 'Do NOT screenshot or share with anyone'
-                    : 'Do NOT screenshot or share with anyone'}
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div
-            className="flex items-start gap-1.5 text-[11px]"
-            style={{ color: '#8A8478' }}
-          >
-            <span className="mt-px">🔒</span>
-            <span>{t('modelConfig.privateKeyNote', language)}</span>
-          </div>
-        </div>
-
-        {/* Wallet Validation Results */}
-        {(apiKey || walletAddress) && (
-          <div className="space-y-2 pl-1">
-            {/* Validating spinner */}
-            {validating && (
-              <div
-                className="flex items-center gap-2 text-xs"
-                style={{ color: '#E0483B' }}
-              >
-                <span className="animate-spin">⏳</span>
-                {t('modelConfig.validating', language)}
-              </div>
-            )}
-
-            {/* Error message */}
-            {keyError && !validating && (
-              <div
-                className="flex items-center gap-2 text-xs"
-                style={{ color: '#D6433A' }}
-              >
-                <span>❌</span>
-                {keyError}
-              </div>
-            )}
-
-            {/* Success: address + balance + status */}
-            {walletAddress && !validating && !keyError && (
-              <>
-                <div
-                  className="p-2.5 rounded-lg"
-                  style={{
-                    background: 'rgba(224,72,59,0.06)',
-                    border: '1px solid rgba(224,72,59,0.15)',
-                  }}
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-[11px]" style={{ color: '#8A8478' }}>
-                      {t('modelConfig.walletAddress', language)}:
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard.writeText(walletAddress)
-                        setCopiedAddr(true)
-                        setTimeout(() => setCopiedAddr(false), 2000)
-                      }}
-                      className="text-[10px] px-1.5 py-0.5 rounded"
-                      style={{
-                        background: 'rgba(224,72,59,0.1)',
-                        color: '#E0483B',
-                        border: 'none',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {copiedAddr ? '✅' : '📋'}
-                    </button>
-                  </div>
-                  <code
-                    className="text-[11px] font-mono block select-all"
-                    style={{ color: '#E0483B' }}
-                  >
-                    {walletAddress}
-                  </code>
-                  <div
-                    className="text-[10px] mt-1.5"
-                    style={{ color: '#E0483B' }}
-                  >
-                    ⚠️{' '}
-                    {(language as string) === 'zh'
-                      ? 'Please confirm this is your wallet address (verify in MetaMask)'
-                      : 'Please confirm this is your wallet address (verify in MetaMask)'}
-                  </div>
-                </div>
-                {usdcBalance !== null && (
-                  <div className="flex items-center gap-2 text-xs">
-                    <span>💰</span>
-                    <span
-                      style={{ color: balanceNum > 0 ? '#2E8B57' : '#E0483B' }}
-                    >
-                      {t('modelConfig.usdcBalance', language)}: ${usdcBalance}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowDeposit(!showDeposit)}
-                      className="text-[10px] px-2 py-0.5 rounded transition-all"
-                      style={{
-                        background: 'rgba(46,139,87,0.1)',
-                        color: '#2E8B57',
-                        border: 'none',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {showDeposit
-                        ? (language as string) === 'zh'
-                          ? 'Hide'
-                          : 'Hide'
-                        : (language as string) === 'zh'
-                          ? '💳 Deposit'
-                          : '💳 Deposit'}
-                    </button>
-                  </div>
-                )}
-                {showDeposit && (
-                  <div
-                    className="p-3 rounded-xl mt-1"
-                    style={{
-                      background: 'rgba(46, 139, 87, 0.04)',
-                      border: '1px solid rgba(46, 139, 87, 0.15)',
-                    }}
-                  >
-                    <div
-                      className="text-xs font-semibold mb-2"
-                      style={{ color: '#2E8B57' }}
-                    >
-                      💳{' '}
-                      {(language as string) === 'zh'
-                        ? 'Deposit USDC (Base Chain)'
-                        : 'Deposit USDC (Base Chain)'}
-                    </div>
-                    <div className="flex gap-3 items-start mb-3">
-                      <div
-                        className="shrink-0 p-1.5 rounded-lg"
-                        style={{ background: '#fff' }}
-                      >
-                        <QRCodeSVG value={walletAddress} size={80} level="M" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div
-                          className="text-[11px] mb-1"
-                          style={{ color: '#8A8478' }}
-                        >
-                          {(language as string) === 'zh'
-                            ? 'Scan QR or copy address to transfer'
-                            : 'Scan QR or copy address to transfer'}
-                        </div>
-                        <code
-                          className="text-[10px] font-mono break-all select-all block mb-1.5"
-                          style={{ color: '#E0483B' }}
-                        >
-                          {walletAddress}
-                        </code>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard.writeText(walletAddress)
-                            setCopiedAddr(true)
-                            setTimeout(() => setCopiedAddr(false), 2000)
-                          }}
-                          className="text-[10px] px-2 py-0.5 rounded"
-                          style={{
-                            background: 'rgba(224,72,59,0.1)',
-                            color: '#E0483B',
-                            border: 'none',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {copiedAddr ? '✅ Copied' : '📋 Copy Address'}
-                        </button>
-                      </div>
-                    </div>
-                    <div
-                      className="text-[10px] space-y-1"
-                      style={{ color: '#8A8478' }}
-                    >
-                      <div>
-                        📱{' '}
-                        {(language as string) === 'zh'
-                          ? 'Scan QR with exchange app to transfer'
-                          : 'Scan QR with exchange app to transfer'}
-                      </div>
-                      <div>
-                        •{' '}
-                        {(language as string) === 'zh'
-                          ? 'Choose Base network when withdrawing'
-                          : 'Choose Base network when withdrawing'}
-                      </div>
-                      <div>
-                        • {'Or bridge: '}
-                        <a
-                          href="https://bridge.base.org"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="underline"
-                          style={{ color: '#E0483B' }}
-                        >
-                          bridge.base.org
-                        </a>
-                      </div>
-                      <div>
-                        •{' '}
-                        {(language as string) === 'zh'
-                          ? 'Min $1 USDC to start'
-                          : 'Min $1 USDC to start'}
-                      </div>
-                    </div>
-                  </div>
-                )}
-                {marketDataStatus && (
-                  <div
-                    className="flex items-center gap-2 text-xs"
-                    style={{
-                      color: marketDataStatus === 'ok' ? '#2E8B57' : '#D6433A',
-                    }}
-                  >
-                    <span>{marketDataStatus === 'ok' ? '🟢' : '🔴'}</span>
-                    {marketDataStatus === 'ok'
-                      ? t('modelConfig.marketDataConnected', language)
-                      : t('modelConfig.marketDataUnreachable', language)}
-                  </div>
-                )}
-              </>
-            )}
-
-            {/* Test Connection button */}
-            {isKeyValid && !validating && (
-              <button
-                type="button"
-                onClick={handleTestConnection}
-                disabled={testing}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all hover:scale-[1.02] disabled:opacity-50"
-                style={{
-                  background: 'rgba(224, 72, 59, 0.12)',
-                  border: '1px solid rgba(224, 72, 59, 0.3)',
-                  color: '#E0483B',
-                }}
-              >
-                <span>🔗</span>
-                {testing
-                  ? t('modelConfig.testingConnection', language)
-                  : t('modelConfig.testConnection', language)}
-              </button>
-            )}
-
-            {/* Test result */}
-            {testResult && !testing && (
-              <div
-                className="flex items-center gap-2 text-xs"
-                style={{
-                  color: testResult.status === 'ok' ? '#2E8B57' : '#D6433A',
-                }}
-              >
-                <span>{testResult.status === 'ok' ? '✅' : '❌'}</span>
-                {testResult.message}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* USDC Recharge Guide */}
-      <div
-        className="p-4 rounded-xl"
-        style={{
-          background: 'rgba(46, 139, 87, 0.05)',
-          border: '1px solid rgba(46, 139, 87, 0.15)',
-        }}
-      >
-        <div
-          className="text-sm font-semibold mb-2 flex items-center gap-2"
-          style={{ color: '#2E8B57' }}
-        >
-          {'💰 ' + t('modelConfig.howToFundUsdc', language)}
-        </div>
-        <div className="text-xs space-y-1.5" style={{ color: '#8A8478' }}>
-          <div className="flex items-start gap-2">
-            <span className="font-bold" style={{ color: '#8A8478' }}>
-              1.
-            </span>
-            <span>{t('modelConfig.fundStep1', language)}</span>
-          </div>
-          <div className="flex items-start gap-2">
-            <span className="font-bold" style={{ color: '#8A8478' }}>
-              2.
-            </span>
-            <span>{t('modelConfig.fundStep2', language)}</span>
-          </div>
-          <div className="flex items-start gap-2">
-            <span className="font-bold" style={{ color: '#8A8478' }}>
-              3.
-            </span>
-            <span>{t('modelConfig.fundStep3', language)}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Buttons */}
-      <div className="flex gap-3 pt-2">
-        <button
-          type="button"
-          onClick={onBack}
-          className="flex-1 px-4 py-3 rounded-xl text-sm font-semibold transition-all hover:bg-nofx-bg-deeper"
-          style={{ background: '#E8E2D5', color: '#8A8478' }}
-        >
-          {editingModelId
-            ? t('cancel', language)
-            : t('modelConfig.back', language)}
-        </button>
-        <button
-          type="submit"
-          disabled={!canSubmit}
-          className="flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm font-bold transition-all hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed"
-          style={{
-            background: canSubmit ? '#E0483B' : '#E8E2D5',
-            color: canSubmit ? '#fff' : '#8A8478',
-          }}
-        >
-          {'🚀 ' + t('modelConfig.startTrading', language)}
-        </button>
-      </div>
-    </form>
   )
 }
 
@@ -1194,7 +422,7 @@ function StandardProviderConfigForm({
         className="p-4 rounded-xl flex items-center gap-4"
         style={{
           background: '#F1ECE2',
-          border: '1px solid rgba(26,24,19,0.14)',
+          border: '1px solid rgba(25,36,52,0.14)',
         }}
       >
         <div className="w-12 h-12 rounded-xl flex items-center justify-center bg-nofx-bg-deeper border border-nofx-gold/20">
@@ -1202,7 +430,7 @@ function StandardProviderConfigForm({
             width: 32,
             height: 32,
           }) || (
-            <span className="text-lg font-bold" style={{ color: '#E0483B' }}>
+            <span className="text-lg font-bold" style={{ color: '#295be8' }}>
               {selectedModel.name[0]}
             </span>
           )}
@@ -1211,7 +439,7 @@ function StandardProviderConfigForm({
           <div className="font-semibold text-lg" style={{ color: '#1A1813' }}>
             {getShortName(selectedModel.name)}
           </div>
-          <div className="text-xs" style={{ color: '#8A8478' }}>
+          <div className="text-xs" style={{ color: '#707e92' }}>
             {selectedModel.provider} •{' '}
             {AI_PROVIDER_CONFIG[selectedModel.provider]?.defaultModel ||
               selectedModel.id}
@@ -1224,12 +452,12 @@ function StandardProviderConfigForm({
             rel="noopener noreferrer"
             className="flex items-center gap-2 px-4 py-2 rounded-lg transition-all hover:scale-105"
             style={{
-              background: 'rgba(224, 72, 59, 0.1)',
-              border: '1px solid rgba(224, 72, 59, 0.3)',
+              background: 'rgba(41,91,232, 0.1)',
+              border: '1px solid rgba(41,91,232, 0.3)',
             }}
           >
-            <ExternalLink className="w-4 h-4" style={{ color: '#E0483B' }} />
-            <span className="text-sm font-medium" style={{ color: '#E0483B' }}>
+            <ExternalLink className="w-4 h-4" style={{ color: '#295be8' }} />
+            <span className="text-sm font-medium" style={{ color: '#295be8' }}>
               {t('modelConfig.getApiKey', language)}
             </span>
           </a>
@@ -1278,7 +506,7 @@ function StandardProviderConfigForm({
         >
           <svg
             className="w-4 h-4"
-            style={{ color: '#E0483B' }}
+            style={{ color: '#295be8' }}
             fill="none"
             stroke="currentColor"
             viewBox="0 0 24 24"
@@ -1304,7 +532,7 @@ function StandardProviderConfigForm({
           className="w-full px-4 py-3 rounded-xl"
           style={{
             background: '#F1ECE2',
-            border: '1px solid rgba(26,24,19,0.14)',
+            border: '1px solid rgba(25,36,52,0.14)',
             color: '#1A1813',
           }}
           required={!(editingModelId && selectedModel.has_api_key)}
@@ -1319,7 +547,7 @@ function StandardProviderConfigForm({
         >
           <svg
             className="w-4 h-4"
-            style={{ color: '#E0483B' }}
+            style={{ color: '#295be8' }}
             fill="none"
             stroke="currentColor"
             viewBox="0 0 24 24"
@@ -1341,11 +569,11 @@ function StandardProviderConfigForm({
           className="w-full px-4 py-3 rounded-xl"
           style={{
             background: '#F1ECE2',
-            border: '1px solid rgba(26,24,19,0.14)',
+            border: '1px solid rgba(25,36,52,0.14)',
             color: '#1A1813',
           }}
         />
-        <div className="text-xs" style={{ color: '#8A8478' }}>
+        <div className="text-xs" style={{ color: '#707e92' }}>
           {t('leaveBlankForDefault', language)}
         </div>
       </div>
@@ -1358,7 +586,7 @@ function StandardProviderConfigForm({
         >
           <svg
             className="w-4 h-4"
-            style={{ color: '#E0483B' }}
+            style={{ color: '#295be8' }}
             fill="none"
             stroke="currentColor"
             viewBox="0 0 24 24"
@@ -1380,11 +608,11 @@ function StandardProviderConfigForm({
           className="w-full px-4 py-3 rounded-xl"
           style={{
             background: '#F1ECE2',
-            border: '1px solid rgba(26,24,19,0.14)',
+            border: '1px solid rgba(25,36,52,0.14)',
             color: '#1A1813',
           }}
         />
-        <div className="text-xs" style={{ color: '#8A8478' }}>
+        <div className="text-xs" style={{ color: '#707e92' }}>
           {t('leaveBlankForDefaultModel', language)}
         </div>
       </div>
@@ -1393,18 +621,18 @@ function StandardProviderConfigForm({
       <div
         className="p-4 rounded-xl"
         style={{
-          background: 'rgba(224, 72, 59, 0.08)',
-          border: '1px solid rgba(224, 72, 59, 0.2)',
+          background: 'rgba(41,91,232, 0.08)',
+          border: '1px solid rgba(41,91,232, 0.2)',
         }}
       >
         <div
           className="text-sm font-semibold mb-2 flex items-center gap-2"
-          style={{ color: '#E0483B' }}
+          style={{ color: '#295be8' }}
         >
           <Brain className="w-4 h-4" />
           {t('information', language)}
         </div>
-        <div className="text-xs space-y-1" style={{ color: '#8A8478' }}>
+        <div className="text-xs space-y-1" style={{ color: '#707e92' }}>
           <div>• {t('modelConfigInfo1', language)}</div>
           <div>• {t('modelConfigInfo2', language)}</div>
           <div>• {t('modelConfigInfo3', language)}</div>
@@ -1417,7 +645,7 @@ function StandardProviderConfigForm({
           type="button"
           onClick={onBack}
           className="flex-1 px-4 py-3 rounded-xl text-sm font-semibold transition-all hover:bg-nofx-bg-deeper"
-          style={{ background: '#E8E2D5', color: '#8A8478' }}
+          style={{ background: '#edf1f7', color: '#707e92' }}
         >
           {editingModelId
             ? t('cancel', language)
@@ -1430,7 +658,7 @@ function StandardProviderConfigForm({
             (!apiKey.trim() && !(editingModelId && selectedModel.has_api_key))
           }
           className="flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm font-bold transition-all hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed"
-          style={{ background: '#E0483B', color: '#fff' }}
+          style={{ background: '#295be8', color: '#fff' }}
         >
           {t('saveConfig', language)}
           <svg

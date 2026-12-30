@@ -83,7 +83,7 @@ export class HttpClient {
     // Request interceptor - add auth token
     this.axiosInstance.interceptors.request.use(
       (config) => {
-        const token = localStorage.getItem('auth_token')
+        const token = (localStorage.getItem('api_token') || localStorage.getItem('auth_token'))
         if (token) {
           config.headers.Authorization = `Bearer ${token}`
         }

@@ -134,9 +134,10 @@ func isRetryableInitialX402Status(status int) bool {
 
 // X402v2PaymentRequired is the structure of the Payment-Required header (x402 v2).
 type X402v2PaymentRequired struct {
-	X402Version int                `json:"x402Version"`
-	Accepts     []X402AcceptOption `json:"accepts"`
-	Resource    *X402Resource      `json:"resource"`
+	X402Version int                        `json:"x402Version"`
+	Accepts     []X402AcceptOption         `json:"accepts"`
+	Resource    *X402Resource              `json:"resource"`
+	Extensions  map[string]json.RawMessage `json:"extensions,omitempty"`
 }
 
 // X402AcceptOption is a payment option from the x402 v2 header.
@@ -202,9 +203,17 @@ func SignBasePaymentHeader(privateKey *ecdsa.PrivateKey, paymentHeaderB64 string
 	if len(req.Accepts) == 0 {
 		return "", fmt.Errorf("no payment options in x402 response")
 	}
+	if req.X402Version != 2 {
+		return "", fmt.Errorf("unsupported x402 payment version")
+	}
 
 	senderAddr := crypto.PubkeyToAddress(privateKey.PublicKey).Hex()
-	return SignX402Payment(privateKey, senderAddr, req.Accepts[0], req.Resource)
+	for _, option := range req.Accepts {
+		if option.Network == BaseNetwork && strings.EqualFold(option.Asset, BaseUSDCContract) && (option.Scheme == "exact" || option.Scheme == "upto") {
+			return signSponsoredPayment(privateKey, senderAddr, option, req)
+		}
+	}
+	return "", fmt.Errorf("no supported Base USDC payment option; no payment submitted")
 }
 
 // X402SettledUSDHeader carries the actually-settled cost (USD) of an upto
@@ -240,10 +249,66 @@ func captureSettledUSD(c *mcp.Client, h http.Header) {
 type PaymentOutcomeUnknownError struct{ Cause error }
 
 func (e *PaymentOutcomeUnknownError) Error() string {
-	return "paid request outcome unknown; refusing automatic replay: " + e.Cause.Error()
+	// This message reaches API responses and persisted decision logs. Keep raw
+	// transport bytes, URLs and remote bodies out of user-visible errors; callers
+	// can still inspect the original typed cause via errors.Is/As and Unwrap.
+	reason := "payment response or settlement receipt could not be verified"
+	if e.Cause != nil && strings.Contains(strings.ToLower(e.Cause.Error()), "malformed http response") {
+		reason = "payment response could not be read due to an HTTP protocol error"
+	}
+	return "paid request outcome unknown; refusing automatic replay: " + reason + "; check the original payment before retrying [diagnostic:" + e.ReasonCode() + "]"
 }
+
+// ReasonCode exposes only a fixed diagnostic category, never remote text,
+// response bodies, wallet credentials or transport URLs.
+func (e *PaymentOutcomeUnknownError) ReasonCode() string {
+	if e.Cause == nil {
+		return "verification_failed"
+	}
+	text := strings.ToLower(e.Cause.Error())
+	for _, hint := range []string{"schema_required", "schema_additional_properties", "function_schema", "stream_required", "tools_unsupported", "context_length"} {
+		if strings.Contains(text, "hint:"+hint) {
+			return "gateway_" + hint
+		}
+	}
+	for _, r := range []struct{ match, code string }{
+		{"validation:invalid_function_parameters", "gateway_invalid_function_parameters"},
+		{"validation:unsupported_parameter", "gateway_unsupported_parameter"},
+		{"validation:invalid_request_error", "gateway_invalid_request"},
+		{"paid request returned status 400", "gateway_http_400"},
+		{"paid request returned status 429", "gateway_http_429"},
+		{"paid request returned status 502", "gateway_http_502"},
+		{"paid request returned status 503", "gateway_http_503"},
+		{"usage stream", "settlement_stream_invalid"},
+		{"malformed http response", "http_protocol_error"},
+		{"missing payment receipt", "receipt_missing"},
+		{"missing or invalid settled amount", "settled_amount_missing"},
+		{"conflicting", "receipt_conflict"},
+		{"rpc chain mismatch or unavailable", "receipt_rpc_unavailable"},
+		{"receipt unavailable", "settlement_pending"},
+		{"not confirmed successfully", "settlement_pending"},
+		{"does not match authorization", "authorization_mismatch"},
+		{"on-chain amount mismatch", "settlement_mismatch"},
+		{"deadline exceeded", "request_timeout"},
+	} {
+		if strings.Contains(text, r.match) {
+			return r.code
+		}
+	}
+	return "verification_failed"
+}
+
 func (e *PaymentOutcomeUnknownError) Unwrap() error   { return e.Cause }
 func (e *PaymentOutcomeUnknownError) Retryable() bool { return false }
+
+// A gateway's explicit pre-settlement rejection is different from an ambiguous
+// paid/network failure. Neither authorizes automatic re-signing or replay.
+type PaymentVerificationRejectedError struct{ Status int }
+
+func (e *PaymentVerificationRejectedError) Error() string {
+	return fmt.Sprintf("payment verification rejected (status %d); gateway reports no settlement for this attempt; check the current quote, fee-wallet balance and client version before a new request (earlier submissions may still have charged)", e.Status)
+}
+func (e *PaymentVerificationRejectedError) Retryable() bool { return false }
 
 // DoX402Request shares the one-authorization flow with streaming requests.
 func DoX402Request(ctx context.Context, httpClient *http.Client,
@@ -300,32 +365,22 @@ func DoX402RequestStream(ctx context.Context, httpClient *http.Client,
 	req = req.WithContext(ctx)
 	req.Header.Set("X-Payment", paymentSig)
 	req.Header.Set("Payment-Signature", paymentSig)
-	// Never forward a spending authorization through an HTTP redirect.
-	paidClient := *httpClient
-	paidClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	// A reused Go transport can silently replay GET on EOF even without an
 	// application retry. Send paid requests over a fresh, non-reused connection.
-	transport := httpClient.Transport
-	if transport == nil {
-		transport = http.DefaultTransport
-	}
-	if original, ok := transport.(*http.Transport); ok {
-		fresh := original.Clone()
-		fresh.DisableKeepAlives = true
-		fresh.ForceAttemptHTTP2 = false
-		fresh.Protocols = new(http.Protocols)
-		fresh.Protocols.SetHTTP1(true)
-		paidClient.Transport = fresh
-	}
+	paidClient := singleUsePaidClient(httpClient)
 	paidResp, err := paidClient.Do(req)
 	if err != nil {
 		return nil, &PaymentOutcomeUnknownError{Cause: err}
 	}
 	if paidResp.StatusCode != http.StatusOK {
-		// Don't include a gateway body: it may contain credentials or signatures.
-		_, _ = io.Copy(io.Discard, io.LimitReader(paidResp.Body, 4096))
+		// Retain only allowlisted protocol metadata. Never include a remote error
+		// message or arbitrary response body: these may echo private inputs.
+		failureBody, _ := io.ReadAll(io.LimitReader(paidResp.Body, 16384))
 		paidResp.Body.Close()
-		return nil, &PaymentOutcomeUnknownError{Cause: fmt.Errorf("%s paid request returned status %d; reconcile the original payment before retrying", providerTag, paidResp.StatusCode)}
+		if paidResp.StatusCode == http.StatusPaymentRequired && paidResp.Header.Get("X-Claw402-Payment-Stage") == "verification_rejected" && paidResp.Header.Get("Payment-Response") == "" && paidResp.Header.Get("X-Payment-Response") == "" {
+			return nil, &PaymentVerificationRejectedError{Status: paidResp.StatusCode}
+		}
+		return nil, &PaymentOutcomeUnknownError{Cause: fmt.Errorf("%s paid request returned status %d%s; reconcile the original payment before retrying", providerTag, paidResp.StatusCode, paidFailureMetadata(failureBody))}
 	}
 	// Remote headers cannot manufacture this internal verification flag.
 	paidResp.Header.Del("X-Nofx-Receipt-Verified")
@@ -334,6 +389,57 @@ func DoX402RequestStream(ctx context.Context, httpClient *http.Client,
 		return nil, &PaymentOutcomeUnknownError{Cause: err}
 	}
 	return paidResp, nil
+}
+
+func paidFailureMetadata(body []byte) string {
+	var response struct {
+		Error   json.RawMessage `json:"error"`
+		Code    string          `json:"code"`
+		Message string          `json:"message"`
+	}
+	if json.Unmarshal(body, &response) != nil {
+		return ""
+	}
+	var nested struct {
+		Code    string `json:"code"`
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(response.Error, &nested) == nil {
+		if nested.Code != "" {
+			response.Code = nested.Code
+		} else if nested.Type != "" {
+			response.Code = nested.Type
+		}
+		if nested.Message != "" {
+			response.Message = nested.Message
+		}
+	}
+	message := strings.ToLower(response.Message)
+	if strings.Contains(message, "schema") {
+		if strings.Contains(message, "required") {
+			return " hint:schema_required"
+		}
+		if strings.Contains(message, "additionalproperties") {
+			return " hint:schema_additional_properties"
+		}
+		return " hint:function_schema"
+	}
+	if strings.Contains(message, "stream") && strings.Contains(message, "true") {
+		return " hint:stream_required"
+	}
+	if strings.Contains(message, "tools") && strings.Contains(message, "not supported") {
+		return " hint:tools_unsupported"
+	}
+	if strings.Contains(message, "context length") {
+		return " hint:context_length"
+	}
+	for _, code := range []string{"invalid_function_parameters", "unsupported_parameter", "invalid_request_error"} {
+		if response.Code == code {
+			return " validation:" + code
+		}
+	}
+	return ""
 }
 
 // x402StreamIdleTimeout is the idle timeout for SSE streaming through x402.
@@ -548,6 +654,13 @@ func keccak256Bytes(data ...[]byte) []byte {
 }
 
 // SignX402Payment is the shared EIP-712 signing logic for x402 v2 on Base USDC.
+// PaymentQuoteLimitError is returned before signing or sending any payment.
+type PaymentQuoteLimitError struct{ QuoteMicroUSDC int64 }
+
+func (e *PaymentQuoteLimitError) Error() string {
+	return fmt.Sprintf("Model request quote %.6f USDC exceeds the per-call limit of %.2f USDC. No payment was submitted; shorten the request or choose another model.", float64(e.QuoteMicroUSDC)/1e6, float64(MaxX402PaymentMicroUSDC)/1e6)
+}
+
 func SignX402Payment(privateKey *ecdsa.PrivateKey, senderAddr string, opt X402AcceptOption, resource *X402Resource) (string, error) {
 	if privateKey == nil || !strings.EqualFold(senderAddr, crypto.PubkeyToAddress(privateKey.PublicKey).Hex()) {
 		return "", fmt.Errorf("invalid x402 signing wallet")
@@ -568,8 +681,11 @@ func SignX402Payment(privateKey *ecdsa.PrivateKey, senderAddr string, opt X402Ac
 		return "", fmt.Errorf("refusing x402 timeout %d", opt.MaxTimeoutSeconds)
 	}
 	amountBig, err := parseBigInt(opt.Amount)
-	if err != nil || amountBig.Sign() <= 0 || amountBig.Cmp(big.NewInt(MaxX402PaymentMicroUSDC)) > 0 {
+	if err != nil || amountBig.Sign() <= 0 || !amountBig.IsInt64() {
 		return "", fmt.Errorf("refusing x402 amount %q above the per-call safety policy", opt.Amount)
+	}
+	if amountBig.Cmp(big.NewInt(MaxX402PaymentMicroUSDC)) > 0 {
+		return "", &PaymentQuoteLimitError{QuoteMicroUSDC: amountBig.Int64()}
 	}
 	if opt.Extra != nil {
 		if name := opt.Extra["name"]; name != "" && name != "USD Coin" {

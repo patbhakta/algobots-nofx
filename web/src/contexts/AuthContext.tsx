@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react'
 import { flushSync } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
+import { toast } from 'sonner'
 import { getSystemConfig, invalidateSystemConfig } from '../lib/config'
 import { reset401Flag, httpClient } from '../lib/httpClient'
 import { getPostAuthPath, setUserMode, type UserMode } from '../lib/onboarding'
@@ -10,8 +11,6 @@ import { useLanguage } from './LanguageContext'
 interface User {
   id: string
   email: string
-  /** Tenant scope of this login (each login = one investor tenant). */
-  tenantId: string
 }
 
 interface AuthContextType {
@@ -35,7 +34,7 @@ interface AuthContextType {
     betaCode?: string,
     mode?: UserMode
   ) => Promise<{ success: boolean; message?: string }>
-  logout: () => void
+  logout: () => Promise<void>
   isLoading: boolean
 }
 
@@ -56,11 +55,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     getSystemConfig()
       .then(() => {
         // No longer simulate login in admin mode; check local storage uniformly
-        const savedToken = localStorage.getItem('auth_token')
+        const savedToken = (localStorage.getItem('api_token') || localStorage.getItem('auth_token'))
         const savedUser = localStorage.getItem('auth_user')
         if (savedToken && savedUser) {
           setToken(savedToken)
           setUser(JSON.parse(savedUser))
+        }
+
+        // INVESTOR DEMO (Dec 2, Pat): a cold visitor should land IN the
+        // product, not on a login wall. The login is a demo stub (any
+        // password passes) on a tailnet-only surface — the wall is friction
+        // theater. Auto-login the demo account; on failure fall back to the
+        // normal login form.
+        if (!savedToken) {
+          login("pat@bhakta.us", "demo")
+            .catch(() => null)
+            .finally(() => setIsLoading(false))
+          return
+        }
+
+        // ALG-3481: self-heal sessions logged in before the api_token bridge —
+        // silently re-run the (demo) login so control-plane calls carry a JWT.
+        if (savedToken && !localStorage.getItem('api_token')) {
+          fetch('/api/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              email: savedUser
+                ? JSON.parse(savedUser).email || 'pat@bhakta.us'
+                : 'pat@bhakta.us',
+              password: 'demo',
+            }),
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => {
+              if (d?.api_token) localStorage.setItem('api_token', d.api_token)
+            })
+            .catch(() => {})
         }
 
         setIsLoading(false)
@@ -68,7 +99,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .catch((err) => {
         console.error('Failed to fetch system config:', err)
         // On error, continue checking local storage
-        const savedToken = localStorage.getItem('auth_token')
+        const savedToken = (localStorage.getItem('api_token') || localStorage.getItem('auth_token'))
         const savedUser = localStorage.getItem('auth_user')
 
         if (savedToken && savedUser) {
@@ -116,12 +147,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     })
 
     const returnUrl = sessionStorage.getItem('returnUrl')
-    const nextPath = returnUrl || getPostAuthPath(mode)
-    if (returnUrl) {
-      sessionStorage.removeItem('returnUrl')
+    // Only redirect after an EXPLICIT login. On auto-login/boot we must stay
+    // on the URL the user opened — navigating to the post-auth default page
+    // hijacked deep links like /strategy and /leaderboard.
+    const current = window.location.pathname
+    const onAuthScreen = current === '/login' || current === '/register' || current === '/' || current === ''
+    if (onAuthScreen || returnUrl) {
+      const nextPath = returnUrl || getPostAuthPath(mode)
+      if (returnUrl) {
+        sessionStorage.removeItem('returnUrl')
+      }
+      navigate(nextPath)
     }
-
-    navigate(nextPath)
   }
 
   const login = async (email: string, password: string, mode?: UserMode) => {
@@ -138,12 +175,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (response.ok) {
         if (data.token) {
-          const userInfo = {
-            id: data.user_id,
-            email: data.email,
-            tenantId: data.tenant_id || data.user_id,
-          }
+          const userInfo = { id: data.user_id, email: data.email }
           handlePostAuthSuccess(data.token, userInfo, mode)
+
+          // ALG-3480: mint a real algobots-api JWT for control-plane calls
+          // (deployments, studio live). The shell token above serves the
+          // gateway (:8210 static sessions); the API only accepts its own JWT.
+          if (data.api_token) localStorage.setItem('api_token', data.api_token)
+          try {
+            const apiLogin = await fetch('/api/nofx/login', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ email, password }),
+            })
+            if (apiLogin.ok) {
+              const d = await apiLogin.json()
+              const jwt = d?.token || d?.access_token
+              if (jwt) localStorage.setItem('api_token', jwt)
+            }
+            // Demo mode: the stub login already carries the minted real JWT (demo-session-mint.sh).
+            // The nofx bridge failing must NOT wipe it — that 401 wipe broke Strategy/Leaderboard
+            // data for every session (found Dec 2).
+          } catch {
+            // keep the minted token from the stub login
+          }
 
           return { success: true, message: data.message }
         }
@@ -179,7 +234,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const userInfo = {
           id: data.user_id || 'admin',
           email: data.email || 'admin@localhost',
-          tenantId: data.tenant_id || data.user_id || 'admin',
         }
         localStorage.setItem('auth_token', data.token)
         localStorage.setItem('auth_user', JSON.stringify(userInfo))
@@ -226,7 +280,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const result = await httpClient.post<{
         token: string
         user_id: string
-        tenant_id?: string
         email: string
         message: string
       }>('/api/register', requestBody)
@@ -236,11 +289,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         localStorage.removeItem('nofx_beginner_onboarding_completed')
         localStorage.removeItem('nofx_beginner_wallet_address')
 
-        const userInfo = {
-          id: result.data.user_id,
-          email: result.data.email,
-          tenantId: result.data.tenant_id || result.data.user_id,
-        }
+        const userInfo = { id: result.data.user_id, email: result.data.email }
         handlePostAuthSuccess(result.data.token, userInfo, mode)
 
         return {
@@ -268,18 +317,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   // NOTE: in-browser password reset was removed. Recovery now runs as a local
-  // CLI command on the server (`algobots reset-password`), so it cannot be triggered
+  // CLI command on the server (`nofx reset-password`), so it cannot be triggered
   // remotely. The reset-password page shows the operator how to run it.
 
-  const logout = () => {
-    const savedToken = localStorage.getItem('auth_token')
+  const logout = async () => {
+    const savedToken = (localStorage.getItem('api_token') || localStorage.getItem('auth_token'))
     if (savedToken) {
-      fetch('/api/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${savedToken}` },
-      }).catch(() => {
-        /* ignore network errors on logout */
-      })
+      try {
+        const response = await fetch('/api/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${savedToken}` },
+        })
+        // A password change or an expired/revoked session is already invalid.
+        if (!response.ok && response.status !== 401) {
+          throw new Error('Session revocation failed')
+        }
+      } catch {
+        toast.error('Unable to confirm sign-out with the server. Please retry.')
+        return
+      }
     }
     setUser(null)
     setToken(null)

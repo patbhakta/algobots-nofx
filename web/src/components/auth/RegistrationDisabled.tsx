@@ -17,8 +17,8 @@ export function RegistrationDisabled() {
     >
       <div className="text-center max-w-md px-6">
         <img
-          src="/icons/algobots.svg"
-          alt="AlgoBots Logo"
+          src="/icons/nofx-flow.svg"
+          alt="NoFx Logo"
           className="w-16 h-16 mx-auto mb-4"
         />
         <h1 className="text-2xl font-semibold mb-3">
@@ -28,8 +28,8 @@ export function RegistrationDisabled() {
           {t('registrationClosedMessage', language)}
         </p>
         <button
-          className="mt-6 px-4 py-2 rounded text-sm font-semibold transition-colors hover:opacity-90"
-          style={{ background: '#E0483B', color: '#F1ECE2' }}
+          className="mt-6 px-4 py-2 rounded-sm text-sm font-semibold transition-colors hover:opacity-90"
+          style={{ background: '#295be8', color: '#F1ECE2' }}
           onClick={handleBackToLogin}
         >
           {t('backToLogin', language)}

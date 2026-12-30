@@ -5,7 +5,7 @@
 # Versions extracted as ARGs for consistency
 # ═══════════════════════════════════════════════════════════════
 
-ARG NODE_VERSION=20-alpine
+ARG NODE_VERSION=24-alpine
 ARG NGINX_VERSION=alpine
 
 # ──────────────────────────────────────────────────────────────
@@ -18,7 +18,7 @@ COPY web/package*.json ./
 RUN npm ci
 
 COPY web/ ./
-RUN npm run build
+RUN npx vite build
 
 # ──────────────────────────────────────────────────────────────
 # Runtime Stage (Nginx)
